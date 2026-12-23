@@ -13,7 +13,14 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusGroup
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -160,8 +167,13 @@ fun KoreplayTheme(config: ThemeConfig = ThemeConfig(), content: @Composable () -
             LocalDensity provides themedDensity,
             LocalConfiguration provides adaptiveConfiguration(),
             LocalHapticFeedback provides haptics,
-            content = content,
-        )
+        ) {
+            // TV 遥控：根节点成焦点组并在启动时请求焦点，D-pad 一进来就有落点，
+            // 不用先触摸一下才能移动（盒子无触屏时的关键一步）。
+            val rootFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { rootFocus.requestFocus() } }
+            Box(Modifier.fillMaxSize().focusRequester(rootFocus).focusGroup()) { content() }
+        }
     }
 }
 
