@@ -31,6 +31,8 @@ import com.github.tvbox.osc.mobile.ui.anim.AppMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.ScrollState
@@ -1027,6 +1029,7 @@ private fun IntroTab(
         Layout(
             modifier = Modifier
                 .fillMaxSize()
+                .focusGroup()
                 .verticalScroll(pageState, overscrollEffect = null)
                 .onGloballyPositioned(gate::setContent),
             content = {
@@ -1632,7 +1635,7 @@ private fun DetailTabRow(
                 Column(
                     Modifier
                         .testTag("detailTab$index")
-                        .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(index) }),
+                        .tvFocusHighlight(RoundedCornerShape(8.dp)).selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(index) }),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     // 文字在 36dp 行内居中，指示条贴 bar 底部（距底 4dp）
@@ -2149,6 +2152,7 @@ private fun SourceSelector(
                             else scheme.outlineVariant.copy(alpha = 0.55f),
                             shape = RoundedCornerShape(16.dp),
                         )
+                        .tvFocusHighlight(RoundedCornerShape(16.dp))
                         .clickable { onSelect(index) }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2212,6 +2216,7 @@ private fun QualitySelector(
                             else scheme.outlineVariant.copy(alpha = 0.55f),
                             shape = RoundedCornerShape(16.dp),
                         )
+                        .tvFocusHighlight(RoundedCornerShape(16.dp))
                         .clickable { onSelect(index) }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2459,6 +2464,7 @@ private fun EpisodeCell(
                     else -> Modifier
                 },
             )
+            .tvFocusHighlight(shape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = { fullName = episode.name.ifBlank { "第${index + 1}集" } },

@@ -72,6 +72,16 @@ android {
     }
 
     signingConfigs {
+        // TV版固定签名：钥匙存工作区复用，不用临时目录的 debug.keystore，
+        // 否则钥匙被清后签名变化、盒子必须卸载重装、配置全丢。
+        debug {
+            storeFile file("$rootDir/../tv-debug.keystore")
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+            v1SigningEnabled true
+            v2SigningEnabled true
+        }
         if (hasReleaseSigning) {
             release {
                 storeFile rootProject.file(keystoreProps['storeFile'])
@@ -202,7 +212,7 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging true
-            excludes += ['lib/*/libp2p.so', 'lib/*/libxl_thunder_sdk.so', 'lib/*/libxl_stat.so']
+            excludes += ['lib/*/libp2p.so', 'lib/*/libxl_thunder_sdk.so', 'lib/*/libxl_stat.so', 'lib/*/libijkffmpeg.so', 'lib/*/libijksdl.so']
         }
     }
 
@@ -211,9 +221,13 @@ android {
             externalNativeBuild.cmake.arguments "-DNODE_RUNNER_STAGE=${layout.buildDirectory.get().asFile.absolutePath.replace('\\', '/')}/generated/node-runner/debug"
             // debug 包没有插件拆分：源码里 ext/<id> 目录下的扩展全部加载
             def extensionRoot = file('src/main/java/com/github/tvbox/osc/mobile/ext')
-            def debugExtensions = (extensionRoot.listFiles()?.findAll { it.isDirectory() && new File(it, 'PluginEntry.kt').isFile() }*.name ?: []).sort().join(',')
+            def debugExtensions = 'zhuiju' // TV版只内置追剧，计算器/Node项目管理器不装
             buildConfigField 'String', 'DEBUG_EXTENSIONS', '"' + debugExtensions + '"'
             minifyEnabled false
+            // 有固定钥匙（本地/Actions secret 解出）才用它；没有则用默认 debug 签名
+            if (file("$rootDir/../tv-debug.keystore").exists()) {
+                signingConfig signingConfigs.debug
+            }
             // debug 独立包名，和正式包共存，上机验证不用卸载正式版
             applicationIdSuffix '.debug'
             versionNameSuffix '.debug'
@@ -236,6 +250,12 @@ android {
     }
 
     sourceSets {
+        main {
+            java {
+                exclude 'com/github/tvbox/osc/mobile/ext/demo/**'
+                exclude 'com/github/tvbox/osc/mobile/ext/nodeprojects/**'
+            }
+        }
         debug.jniLibs.srcDir layout.buildDirectory.dir('generated/node-runner/debug').get().asFile
         release.jniLibs.srcDir layout.buildDirectory.dir('generated/node-runner/release').get().asFile
     }

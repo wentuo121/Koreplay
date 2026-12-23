@@ -55,6 +55,8 @@ fun KoreplayApp(onDecline: () -> Unit = {}) {
     KoreplayTheme(config) {
         var accepted by remember { mutableStateOf(Disclaimer.isAccepted()) }
         if (accepted) {
+            // 原 UI 原样，只改内部与遥控焦点
+            androidx.compose.runtime.LaunchedEffect(Unit) { cleanRemovedPresetApis() }
             MobileRoot()
             if (activity != null && pluginManagerVisible) {
                 activity.PluginToolsContent()
@@ -67,6 +69,46 @@ fun KoreplayApp(onDecline: () -> Unit = {}) {
                 },
                 onDecline = onDecline,
             )
+        }
+    }
+}
+
+/**
+ * 不预置任何接口，用户自己添加。旧版曾预置过两个接口，
+ * 这里按地址哈希清掉已写入的条目，覆盖安装也不再出现。
+ */
+private fun cleanRemovedPresetApis() {
+    runCatching {
+        val removedHashes = setOf(
+            "e34ff723d16fbe96ed73db4cc52cc1153d0a8be7cb3fedab5825d15ae22f8e09",
+            "25dd007a50f1105281b58f576c8896b5a3dc717a466166ede65da289d0c644d7",
+        )
+        fun isRemoved(url: String): Boolean {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(url.trim().toByteArray(Charsets.UTF_8))
+            return digest.joinToString("") { "%02x".format(it) } in removedHashes
+        }
+        val lines = com.orhanobut.hawk.Hawk.get(
+            com.github.tvbox.osc.util.HawkConfig.API_LINE_LIST, ArrayList<String>()
+        ).filter {
+            it.isNotBlank() &&
+                !isRemoved(com.github.tvbox.osc.util.HistoryHelper.getApiLineUrl(it))
+        }
+        com.orhanobut.hawk.Hawk.put(
+            com.github.tvbox.osc.util.HawkConfig.API_LINE_LIST, ArrayList(lines)
+        )
+        var active = com.orhanobut.hawk.Hawk.get(
+            com.github.tvbox.osc.util.HawkConfig.API_URL, ""
+        ).orEmpty().trim()
+        if (isRemoved(active)) {
+            active = ""
+            com.orhanobut.hawk.Hawk.put(com.github.tvbox.osc.util.HawkConfig.API_URL, "")
+        }
+        if (active.isBlank() && lines.isNotEmpty()) {
+            val first = com.github.tvbox.osc.util.HistoryHelper.getApiLineUrl(lines.first())
+            if (first.isNotBlank()) {
+                com.orhanobut.hawk.Hawk.put(com.github.tvbox.osc.util.HawkConfig.API_URL, first)
+            }
         }
     }
 }

@@ -2,6 +2,7 @@
 
 package com.github.tvbox.osc.mobile.ui
 
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.mobile.ui.player.rememberFullscreenRotation
 import com.github.tvbox.osc.mobile.ui.adaptive.*
 import com.github.tvbox.osc.mobile.ui.navigation.NavigationItem
@@ -2954,6 +2955,7 @@ private fun SideNavRail(
                 Column(
                     Modifier
                         .fillMaxWidth()
+                        .tvFocusHighlight(RoundedCornerShape(if (modern) 22.dp else 16.dp))
                         .clip(RoundedCornerShape(if (modern) 22.dp else 16.dp))
                         .background(if (selected) accent.copy(alpha = if (glassLight) 0.14f else 0.22f) else Color.Transparent)
                         .clickable(

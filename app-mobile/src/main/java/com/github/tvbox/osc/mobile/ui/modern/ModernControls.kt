@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 
 // ================================================================ 交互
 
@@ -86,7 +88,7 @@ fun Modifier.modernClick(
     onClick: () -> Unit,
 ): Modifier = composed {
     val source = remember { MutableInteractionSource() }
-    pressScale(source, pressed).combinedClickable(
+    tvFocusHighlight().pressScale(source, pressed).combinedClickable(
         interactionSource = source,
         indication = null,
         enabled = enabled,
@@ -100,13 +102,14 @@ fun Modifier.modernClick(
 fun Modifier.rowClick(enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val isPressed by source.collectIsPressedAsState()
+    val isFocused by source.collectIsFocusedAsState()
     val palette = modernPalette()
     val bg by animateColorAsState(
-        if (isPressed) palette.fillStrong else Color.Transparent,
+        if (isPressed || isFocused) palette.fillStrong else Color.Transparent,
         tween(if (isPressed) 0 else 220),
         label = "rowPress",
     )
-    background(bg).clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
+    tvFocusHighlight().background(bg).clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
 }
 
 // ================================================================ 骨架屏

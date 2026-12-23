@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.detail
 
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -96,7 +97,7 @@ internal fun ModernDetailTabRow(
                 Column(
                     Modifier
                         .testTag("detailTab$index")
-                        .selectable(selected = on, role = Role.Tab, onClick = { onSelect(index) })
+                        .tvFocusHighlight(RoundedCornerShape(8.dp)).selectable(selected = on, role = Role.Tab, onClick = { onSelect(index) })
                         .padding(horizontal = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {

@@ -1,5 +1,8 @@
 package com.github.tvbox.osc.mobile.ui.search
 
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import android.content.res.Configuration
 import androidx.compose.animation.animateColorAsState
@@ -156,8 +159,9 @@ fun SearchScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
+    val tv = isTvDevice()
     LaunchedEffect(state.hasKeyword) {
-        if (!state.hasKeyword) runCatching { focusRequester.requestFocus() }
+        if (!state.hasKeyword && !tv) runCatching { focusRequester.requestFocus() }
     }
 
     // 搜索一发起就收键盘放焦点，结果直接可看可点；清空关键词才重新聚焦
@@ -181,6 +185,9 @@ fun SearchScreen(
                 onOpenFilter = { showFilterSheet = true },
                 onToggleViewMode = vm::toggleResultViewMode,
             )
+            if (tv && !state.searching) {
+                TvPinyinKeyboard(input = state.input, onInput = vm::onInput, onSubmit = { vm.hideSuggestions(); vm.search() })
+            }
             Box(Modifier.fillMaxSize()) {
                 when {
                     !state.hasKeyword && isLandscape -> LandscapeTrendingView(state, vm, confirmClear = { confirmClearHistory = true })
@@ -266,6 +273,7 @@ private fun SearchTopBar(
                 value = state.input,
                 onValueChange = onInput,
                 singleLine = true,
+                readOnly = isTvDevice(),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     fontSize = 16.sp,
                     color = scheme.onSurface,
@@ -364,10 +372,9 @@ private fun SuggestionsOverlay(state: SearchUiState, vm: SearchViewModel) {
     Box(
         Modifier
             .fillMaxSize()
-            .clickable(
-                indication = null,
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-            ) { vm.hideSuggestions() },
+            .pointerInput(Unit) {
+                detectTapGestures { vm.hideSuggestions() }
+            },
     ) {
         Surface(
             color = scheme.surfaceContainerHigh,
@@ -393,6 +400,7 @@ private fun SuggestionsOverlay(state: SearchUiState, vm: SearchViewModel) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
+                                    .tvFocusHighlight(RoundedCornerShape(10.dp))
                                     .clickable { vm.onSuggestionSelected(suggestion) }
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,

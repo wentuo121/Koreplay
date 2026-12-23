@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.modern
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import android.content.res.Configuration
 import androidx.compose.foundation.background
@@ -48,6 +50,8 @@ import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.SearchUiState
 import com.github.tvbox.osc.mobile.data.SearchViewModel
 import com.github.tvbox.osc.mobile.data.VodItem
+import com.github.tvbox.osc.mobile.ui.search.TvPinyinKeyboard
+import com.github.tvbox.osc.mobile.ui.search.isTvDevice
 import com.orhanobut.hawk.Hawk
 
 internal const val KeySideBySide = "mobile_search_side_by_side"
@@ -69,8 +73,9 @@ fun ModernSearchScreen(vm: SearchViewModel, onBack: () -> Unit, onOpenItem: (Vod
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
+    val tv = isTvDevice()
     LaunchedEffect(state.hasKeyword) {
-        if (!state.hasKeyword) runCatching { focusRequester.requestFocus() }
+        if (!state.hasKeyword && !tv) runCatching { focusRequester.requestFocus() }
     }
     // 一发起搜索就收键盘，结果直接可点
     LaunchedEffect(state.searching) {
@@ -103,6 +108,7 @@ fun ModernSearchScreen(vm: SearchViewModel, onBack: () -> Unit, onOpenItem: (Vod
                 onSearch = submit,
                 onClear = vm::clearInput,
                 focusRequester = focusRequester,
+                readOnly = tv,
             )
             if (state.input.isNotBlank()) {
                 Text(
@@ -137,6 +143,9 @@ fun ModernSearchScreen(vm: SearchViewModel, onBack: () -> Unit, onOpenItem: (Vod
                     iconSize = 20.dp,
                 )
             }
+        }
+        if (tv && !state.searching) {
+            TvPinyinKeyboard(input = state.input, onInput = vm::onInput, onSubmit = submit)
         }
         Box(Modifier.fillMaxSize()) {
             when {
@@ -173,7 +182,9 @@ private fun ModernSuggestions(state: SearchUiState, vm: SearchViewModel) {
         Box(
             Modifier
                 .fillMaxSize()
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { vm.hideSuggestions() },
+                .pointerInput(Unit) {
+                    detectTapGestures { vm.hideSuggestions() }
+                },
         ) {
             Column(
                 Modifier

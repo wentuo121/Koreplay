@@ -17,6 +17,19 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import com.github.tvbox.osc.mobile.ui.component.TvFocusMemory
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -347,9 +360,30 @@ fun PlayerHost(
             session.clearMessage()
         }
     }
+    val playerFocus = remember { FocusRequester() }
+    val playerFocusKey = remember { Any() }
+    var playerRootFocused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    DisposableEffect(playerFocusKey) {
+        TvFocusMemory.register(playerFocusKey, playerFocus)
+        onDispose { TvFocusMemory.disposed(playerFocusKey) }
+    }
+    // TV：进详情焦点先落播放框（确认全屏、方向去选集/线路）；退全屏焦点回原位
+    var wasFullscreen by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(400)
+        if (!currentFullscreen) runCatching { playerFocus.requestFocus() }
+    }
     LaunchedEffect(fullscreen) {
         controls = true
         if (!fullscreen) locked = false
+        if (fullscreen) {
+            delay(80)
+            runCatching { playerFocus.requestFocus() }
+        } else if (wasFullscreen) {
+            TvFocusMemory.restorePrevious()
+        }
+        wasFullscreen = fullscreen
     }
     LaunchedEffect(hud) {
         if (hud != null) {
@@ -367,6 +401,44 @@ fun PlayerHost(
     Box(
         modifier
             .background(Color.Black)
+            .focusRequester(playerFocus)
+            .onFocusChanged { playerRootFocused = it.isFocused; if (it.isFocused) TvFocusMemory.focused(playerFocusKey) }
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                // 只在焦点落在播放器本体时接管；焦点在控件按钮上时按键归按钮
+                if (!playerRootFocused || event.type != KeyEventType.KeyDown || pip) {
+                    false
+                } else if (!fullscreen) {
+                    // 详情页播放框：确认进全屏
+                    when (event.key) {
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { onToggleFullscreen(); true }
+                        else -> false
+                    }
+                } else {
+                    val repeat = event.nativeKeyEvent.repeatCount
+                    val stepMs = PlaybackPrefs.seekStep * 1000L * (1 + repeat / 4)
+                    when (event.key) {
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.Spacebar,
+                        Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
+                            session.togglePlay(); controls = true; true
+                        }
+                        Key.DirectionLeft, Key.MediaRewind -> {
+                            session.skip(-stepMs); controls = true
+                            hud = GestureHud(seekBackIcon(), "后退 ${stepMs / 1000} 秒", -1f); true
+                        }
+                        Key.DirectionRight, Key.MediaFastForward -> {
+                            session.skip(stepMs); controls = true
+                            hud = GestureHud(seekForwardIcon(), "前进 ${stepMs / 1000} 秒", -1f); true
+                        }
+                        Key.DirectionUp -> { controls = true; focusManager.moveFocus(FocusDirection.Up); true }
+                        Key.DirectionDown -> { controls = true; focusManager.moveFocus(FocusDirection.Down); true }
+                        Key.Menu -> { controls = true; onOpenSheet(PlayerSheet.Episodes); true }
+                        Key.MediaNext -> { onNext(); true }
+                        Key.MediaPrevious -> { onPrev(); true }
+                        else -> false
+                    }
+                }
+            }
             .testTag(if (fullscreen) "playerFullscreen" else "playerInline"),
     ) {
         // Keep the cover behind the Android subtitle views, including bitmap cues.
@@ -2793,7 +2865,7 @@ internal fun Context.findActivity(): Activity? {
 }
 
 internal fun Modifier.clickableNoRipple(enabled: Boolean = true, onClick: () -> Unit): Modifier =
-    this.clickable(
+    this.tvFocusHighlight(RoundedCornerShape(12.dp)).clickable(
         enabled = enabled,
         indication = null,
         interactionSource = MutableInteractionSource(),

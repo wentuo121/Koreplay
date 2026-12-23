@@ -73,6 +73,14 @@ import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
 import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
 import coil3.compose.AsyncImage
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import dev.chrisbanes.haze.HazeState
 import kotlin.math.abs
 import kotlin.math.floor
@@ -284,7 +292,7 @@ fun SharedNavigationBar(
                     Box {
                         NavButton(item, if (isMore) menu.any { it.key == selectedKey } else item.key == selectedKey,
                             config.copy(horizontalLabels = false, expandSelected = false), palette, animate, duration,
-                            Modifier.fillMaxWidth().height(railHeight), sharedLens = config.indicator == NavIndicator.LENS,
+                            Modifier.fillMaxWidth().height(railHeight), sharedLens = config.indicator == NavIndicator.LENS, rail = true,
                             onClick = { if (isMore) overflowOpen = true else choose(item.key) },
                             onLongClick = onEdit)
                         if (isMore) NavigationOverflow(overflowOpen, menu, selectedKey, onDismiss = { overflowOpen = false },
@@ -292,7 +300,7 @@ fun SharedNavigationBar(
                     }
                 }
                 if (config.layout == NavLayout.SPLIT) NavButton(quickItem(config.quickAction), false, config.copy(labels = NavLabels.NEVER),
-                    palette, animate, duration, Modifier.fillMaxWidth().height(railHeight),
+                    palette, animate, duration, Modifier.fillMaxWidth().height(railHeight), rail = true,
                     onClick = { quick(config.quickAction) }, onLongClick = onEdit)
             }
             }
@@ -477,7 +485,8 @@ private fun navShape(config: NavigationConfig): RoundedCornerShape = when (confi
 
 @Composable
 private fun NavButton(item: NavigationItem, selected: Boolean, config: NavigationConfig, palette: NavPalette,
-    animate: Boolean, duration: Int, modifier: Modifier, sharedLens: Boolean = false, onClick: () -> Unit, onLongClick: () -> Unit) {
+    animate: Boolean, duration: Int, modifier: Modifier, sharedLens: Boolean = false, rail: Boolean = false, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val focusManager = LocalFocusManager.current
     val iconColor by animateColorAsState(if (selected) palette.selected else palette.inactive,
         animationSpec = if (animate) tween(duration) else snap(), label = "navIconColor")
     val labelColor by animateColorAsState(if (selected) palette.selectedLabel else palette.label,
@@ -489,7 +498,17 @@ private fun NavButton(item: NavigationItem, selected: Boolean, config: Navigatio
     val innerShape = RoundedCornerShape(config.cornerDp.dp.coerceAtLeast(8.dp))
     val islandBorder = if (config.layout == NavLayout.ISLANDS && config.borderWidthDp > 0f)
         Modifier.border(config.borderWidthDp.dp, palette.border, innerShape) else Modifier
-    Box(modifier.clip(innerShape).then(islandBorder).semantics { this.selected = selected; contentDescription = item.label }
+    Box(modifier.tvFocusHighlight(innerShape)
+        .onPreviewKeyEvent { event ->
+            // TV：底部导航按上回内容区，侧栏按左右进内容区（焦点搜索常被悬浮栏挡住）
+            if (event.type != KeyEventType.KeyDown) false else when {
+                !rail && event.key == Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Up)
+                rail && !config.railOnRight && event.key == Key.DirectionRight -> focusManager.moveFocus(FocusDirection.Right)
+                rail && config.railOnRight && event.key == Key.DirectionLeft -> focusManager.moveFocus(FocusDirection.Left)
+                else -> false
+            }
+        }
+        .clip(innerShape).then(islandBorder).semantics { this.selected = selected; contentDescription = item.label }
         .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab,
             onClick = onClick, onLongClickLabel = "自定义导航栏", onLongClick = onLongClick), contentAlignment = Alignment.Center) {
         if (selected && !sharedLens && config.indicator != NavIndicator.NONE) {

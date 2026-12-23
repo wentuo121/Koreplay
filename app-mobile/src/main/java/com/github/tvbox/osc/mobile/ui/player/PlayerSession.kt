@@ -155,7 +155,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         private set
     var scale by mutableIntStateOf(Hawk.get<Int>(HawkConfig.PLAY_SCALE, 0))
         private set
-    var engine by mutableIntStateOf(Hawk.get<Int>(HawkConfig.PLAY_TYPE, 2))
+    var engine by mutableIntStateOf(2) // TV版无IJK
         private set
     /** 当前地址的解析器名，空 = 直连 */
     var parseFrom by mutableStateOf("")
@@ -948,6 +948,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
      * 所以记下进度，换完回到原位置。
      */
     fun updateEngine(type: Int) {
+        if (type == 1) return // TV版已删IJK
         if (type == engine) return
         engine = type
         Hawk.put(HawkConfig.PLAY_TYPE, type)

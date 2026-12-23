@@ -1607,7 +1607,7 @@ class HomeViewModel : ViewModel() {
 
     private companion object {
         /** 分类请求的最长等待：源不回包时放掉互斥锁，别把后面所有分类一起卡住 */
-        const val RequestTimeoutMs = 30_000L
+        const val RequestTimeoutMs = 12_000L
 
         /** 一天内的快照冷启动后原样保留；再旧的接口就绪后照常换成最新 */
         const val KeepSnapshotMs = 24L * 60 * 60 * 1000

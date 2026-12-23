@@ -51,6 +51,7 @@ fun ModernSearchField(
     onClear: (() -> Unit)? = null,
     focusRequester: FocusRequester? = null,
     height: Dp = ModernTokens.FieldHeight,
+    readOnly: Boolean = false,
 ) {
     val palette = modernPalette()
     Row(
@@ -67,6 +68,7 @@ fun ModernSearchField(
             value = value,
             onValueChange = onValueChange,
             singleLine = true,
+            readOnly = readOnly,
             textStyle = TextStyle(color = palette.label, fontSize = 16.sp),
             cursorBrush = SolidColor(palette.accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
