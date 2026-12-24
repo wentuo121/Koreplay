@@ -64,6 +64,8 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.RecommendItem
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModelFade
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -114,8 +116,10 @@ internal fun EmbyPortraitHero(
         }
     }
 
-    LaunchedEffect(pager.settledPage, isDragged, items.size) {
-        if (items.size <= 1 || isDragged) return@LaunchedEffect
+    val tvUi = isTvUi()
+    LaunchedEffect(pager.settledPage, isDragged, items.size, tvUi) {
+        // 流畅版 TV：轮播不自动轮换（每 6s 整行滚动+换图+整屏重组，焦点还在别处也掉帧）；遥控左右手动换
+        if (tvUi || items.size <= 1 || isDragged) return@LaunchedEffect
         delay(HERO_AUTO_MS)
         val next = (pager.settledPage + 1) % items.size
         pager.animateScrollToPage(next, animationSpec = tween(520))
@@ -145,7 +149,7 @@ internal fun EmbyPortraitHero(
                     .fillMaxWidth()
                     .padding(horizontal = horizontalPad)
                     .aspectRatio(1.5f)
-                    .shadow(
+                    .tvShadow(
                         elevation = if (c.isDark) 12.dp else 16.dp,
                         shape = cardShape,
                         ambientColor = atmosphere.primaryGlow.copy(alpha = if (c.isDark) 0.25f else 0.30f),
@@ -154,11 +158,12 @@ internal fun EmbyPortraitHero(
                     .clip(cardShape)
                     .background(Color(0xFF14161F))
                     .border(0.65.dp, Color.White.copy(alpha = if (c.isDark) 0.16f else 0.28f), cardShape)
+                    .tvFocusHighlight(cardShape, scaleAmount = 1f) // 流畅版 TV 焦点只描边不缩放
                     .clickable { onOpen(slide) },
             ) {
                 // 16:9 原生无字高清剧照（黄金比例，零人脸过度放大裁切）
                 AsyncImage(
-                    model = rememberPicModelFade(slide.heroArtUrl()),
+                    model = rememberPicModelFade(slide.heroArtUrl(), 800),
                     contentDescription = slide.title,
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,
@@ -308,8 +313,10 @@ internal fun EmbyLandscapeHero(
         }
     }
 
-    LaunchedEffect(settledIndex, railState.isScrollInProgress, items.size) {
-        if (items.size <= 1 || railState.isScrollInProgress) return@LaunchedEffect
+    val tvUi = isTvUi()
+    LaunchedEffect(settledIndex, railState.isScrollInProgress, items.size, tvUi) {
+        // 流畅版 TV：同上，停自动轮换
+        if (tvUi || items.size <= 1 || railState.isScrollInProgress) return@LaunchedEffect
         delay(HERO_AUTO_MS)
         val next = (settledIndex + 1).coerceAtMost(items.size)
         railState.animateScrollToItem(next)
@@ -372,7 +379,7 @@ private fun LandscapeHeroTile(
         modifier = Modifier
             .width(width)
             .height(height)
-            .shadow(
+            .tvShadow(
                 elevation = if (c.isDark) 11.dp else 16.dp,
                 shape = cardShape,
                 ambientColor = atmosphere.primaryGlow.copy(alpha = if (c.isDark) 0.22f else 0.26f),
@@ -381,10 +388,11 @@ private fun LandscapeHeroTile(
             .clip(cardShape)
             .background(Color(0xFF12151E))
             .border(0.7.dp, Color.White.copy(alpha = if (c.isDark) 0.16f else 0.32f), cardShape)
+            .tvFocusHighlight(cardShape, scaleAmount = 1f) // 流畅版 TV 焦点只描边不缩放
             .clickable(onClick = onClick),
     ) {
         AsyncImage(
-            model = rememberPicModelFade(item.heroArtUrl()),
+            model = rememberPicModelFade(item.heroArtUrl(), 800),
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopCenter,
@@ -437,7 +445,7 @@ private fun EmbyHeroLogoOrTitle(item: RecommendItem, landscape: Boolean) {
     var logoFailed by remember(item.id, logo) { mutableStateOf(false) }
     if (logo.isNotEmpty() && !logoFailed) {
         AsyncImage(
-            model = rememberPicModelFade(logo),
+            model = rememberPicModelFade(logo, 400),
             contentDescription = item.title,
             contentScale = ContentScale.Fit,
             alignment = Alignment.BottomStart,
@@ -486,7 +494,7 @@ private fun EmbyDotIndicators(
     ) {
         repeat(count) { i ->
             val active = i == activeIndex
-            val w by animateDpAsState(if (active) 18.dp else 5.dp, spring(0.76f, 440f), label = "embyDot")
+            val w = if (isTvUi()) (if (active) 18.dp else 5.dp) else animateDpAsState(if (active) 18.dp else 5.dp, spring(0.76f, 440f), label = "embyDot").value // 流畅版 TV 指示点不做宽度动画
             Box(
                 modifier = Modifier
                     .clickable { onSelect(i) }

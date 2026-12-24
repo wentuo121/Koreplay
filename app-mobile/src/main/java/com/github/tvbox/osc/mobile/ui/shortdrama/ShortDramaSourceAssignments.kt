@@ -265,7 +265,7 @@ private fun ManualSourceCard(source: SourceBean, selected: Boolean, onToggle: ()
             Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
                 Text(source.name, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(2.dp))
-                Text(if (selected) "已加入短剧" else "点击加入", fontSize = 11.5.sp, color = if (selected) accent else scheme.onSurfaceVariant, maxLines = 1)
+                Text(if (selected) "已加入短剧" else "点击加入", fontSize = 11.5.sp, color = if (selected) Color.White else scheme.onSurfaceVariant, maxLines = 1)
             }
             Checkbox(
                 checked = selected,

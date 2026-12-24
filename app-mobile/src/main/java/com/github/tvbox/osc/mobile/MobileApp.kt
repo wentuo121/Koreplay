@@ -84,6 +84,9 @@ class MobileApp : App() {
             ImageLoader.Builder(context)
                 // 目录沿用 Coil 默认的 coil3_disk_cache，旧图不丢；上限由「存储与缓存」页设置（默认 512MB，重启生效）。
                 // MobileApp 属于本体，不能引用界面插件里的 CachePrefs，按同一个键名读。
+                .memoryCache {
+                    coil3.memory.MemoryCache.Builder().maxSizePercent(context, 0.25).build()
+                }
                 .diskCache {
                     val mb = runCatching { Hawk.get("kp_cache_image_mb", 512) }.getOrNull() ?: 512
                     coil3.disk.DiskCache.Builder()
@@ -113,9 +116,13 @@ class MobileApp : App() {
     override fun onPreferencesReady() {
         // 清掉旧版「豆瓣剧评服务地址」配置：剧评已改为本机直连豆瓣
         com.github.tvbox.osc.mobile.extension.purgeLegacyExtensionPreferences()
-        // 点播/直播默认 SurfaceView 渲染，可在「设置 → 播放设置」改成 TextureView
-        // （短剧自己指定 TextureView，不受影响）
-        if (!Hawk.contains(HawkConfig.PLAY_RENDER)) Hawk.put(HawkConfig.PLAY_RENDER, 1)
+        // 点播/直播默认 SurfaceView 渲染（与液态版一致，盒子上真机有画面）。
+        // 流畅版首版曾为亮度增益一次性迁移到 TextureView，真机结果是有声音没画面，
+        // 故再一次性迁回 SurfaceView；之后用户在播放设置里改的听用户的。
+        if (!Hawk.contains("kp_fluent_render_surface_v2")) {
+            Hawk.put(HawkConfig.PLAY_RENDER, 1)
+            Hawk.put("kp_fluent_render_surface_v2", true)
+        }
         // Overlap Node preparation with the rest of Application initialization.
         // 插件加载失败只当作没有这个能力，不能连累整个启动流程。
         runCatching {

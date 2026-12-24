@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
 import androidx.activity.compose.BackHandler
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -66,6 +67,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
 import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 
 @Composable
 internal fun DramaTheater(
@@ -83,7 +85,7 @@ internal fun DramaTheater(
             Text("剧场", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.text)
             Spacer(Modifier.width(14.dp))
             Row(Modifier.weight(1f).height(if (large) 40.dp else 36.dp).clip(CircleShape).background(palette.fill)
-                .clickable(onClick = onSearch).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onSearch).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Search, null, Modifier.size(19.dp), tint = palette.tertiary)
                 Spacer(Modifier.width(6.dp))
                 Text(state.sourceName.takeIf { it.isNotBlank() }?.let { "在 $it 中搜索" } ?: "搜索短剧", Modifier.weight(1f),
@@ -98,7 +100,7 @@ internal fun DramaTheater(
             else -> {
                 if (state.levels.isNotEmpty()) {
                     Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = horizontal - 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Row(Modifier.clip(CircleShape).background(palette.fill).clickable(onClick = onBackFolder)
+                        Row(Modifier.clip(CircleShape).background(palette.fill).tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onBackFolder)
                             .padding(start = 10.dp, end = 12.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回上一级", Modifier.size(13.dp), tint = palette.text)
                             Spacer(Modifier.width(2.dp)); Text("返回", fontSize = 13.sp, color = palette.text)
@@ -183,7 +185,7 @@ private fun DramaFilterBar(
     filters: List<DramaFilter>, selected: Map<String, String>, expanded: Boolean, palette: DramaPalette,
     horizontal: Dp, onToggle: () -> Unit, onSelect: (String, String) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().animateContentSize(tween(220)).padding(bottom = 4.dp)) {
+    Column(Modifier.fillMaxWidth().then(if (isTvUi()) Modifier else Modifier.animateContentSize(tween(220))).padding(bottom = 4.dp)) { // 流畅版 TV 筛选展开不做尺寸动画
         if (expanded) {
             filters.forEach { filter ->
                 val current = selected[filter.key] ?: filter.initial
@@ -197,14 +199,14 @@ private fun DramaFilterBar(
                     itemsIndexed(filter.options, key = { index, option -> "${option.value}#$index" }) { _, option ->
                         val active = option.value == current
                         Text(option.name, Modifier.clip(CircleShape).background(if (active) palette.accentSoft else Color.Transparent)
-                            .clickable { if (!active) onSelect(filter.key, option.value) }.padding(horizontal = 10.dp, vertical = 5.dp),
+                            .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { if (!active) onSelect(filter.key, option.value) }.padding(horizontal = 10.dp, vertical = 5.dp),
                             fontSize = 13.sp, lineHeight = 16.sp, maxLines = 1,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (active) palette.accent else palette.secondary)
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(top = 1.dp, bottom = 2.dp), horizontalArrangement = Arrangement.Center) {
+            Row(Modifier.fillMaxWidth().tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onToggle).padding(top = 1.dp, bottom = 2.dp), horizontalArrangement = Arrangement.Center) {
                 Icon(Icons.Rounded.KeyboardArrowUp, "收起筛选", Modifier.size(18.dp), tint = palette.tertiary)
             }
         } else {
@@ -213,7 +215,7 @@ private fun DramaFilterBar(
                 filter.options.firstOrNull { it.value == value }?.name
             }.joinToString(" · ")
             Row(Modifier.fillMaxWidth().padding(horizontal = horizontal).height(34.dp).clip(RoundedCornerShape(8.dp))
-                .background(palette.fill).clickable(onClick = onToggle).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                .background(palette.fill).tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onToggle).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Tune, null, Modifier.size(15.dp), tint = palette.secondary)
                 Spacer(Modifier.width(6.dp))
                 Text(summary.ifEmpty { "筛选" }, Modifier.weight(1f), fontSize = 13.sp, color = palette.text,
@@ -313,7 +315,7 @@ private fun DramaPosterCard(item: DramaItem, palette: DramaPalette, ratio: Float
     val large = width >= 600
     val remarks = stripDramaHtml(item.remarks)
     val shape = if (oval) CircleShape else RoundedCornerShape(8.dp)
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick),
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onClick),
         horizontalAlignment = if (oval) Alignment.CenterHorizontally else Alignment.Start) {
         Box(Modifier.fillMaxWidth().aspectRatio(ratio)) {
             Box(Modifier.fillMaxSize().clip(shape).background(palette.fill)) {
@@ -372,7 +374,7 @@ internal fun DramaListTile(item: DramaItem, onClick: () -> Unit, search: Boolean
     val oval = item.style?.isOval == true
     Row(Modifier.fillMaxWidth().clip(shape)
         .then(if (search && palette.wallpaper) Modifier.background(palette.card) else Modifier)
-        .clickable(onClick = onClick)
+        .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onClick)
         .padding(horizontal = if (search && palette.wallpaper) 10.dp else 2.dp, vertical = if (search) 10.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         // Height stays fixed so wide or square covers in a list do not change the row rhythm.
@@ -456,13 +458,13 @@ internal fun DramaSearchScreen(sourceKey: String, initial: String, onBack: () ->
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { search() }),
                             modifier = Modifier.fillMaxWidth().focusRequester(focus))
                     }
-                    if (keyword.isNotEmpty()) Box(Modifier.size(30.dp).clip(CircleShape).clickable { keyword = "" }, contentAlignment = Alignment.Center) {
+                    if (keyword.isNotEmpty()) Box(Modifier.size(30.dp).clip(CircleShape).tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { keyword = "" }, contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.Cancel, "清空关键词", Modifier.size(17.dp), tint = palette.tertiary)
                     }
                 }
-                Text("搜索", Modifier.clip(CircleShape).clickable { search() }.padding(horizontal = 12.dp, vertical = 8.dp),
+                Text("搜索", Modifier.clip(CircleShape).tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { search() }.padding(horizontal = 12.dp, vertical = 8.dp),
                     fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (keyword.isBlank()) palette.tertiary else palette.accent)
-                Text("取消", Modifier.clip(CircleShape).clickable(onClick = onBack).padding(start = 2.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                Text("取消", Modifier.clip(CircleShape).tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onBack).padding(start = 2.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
                     fontSize = 15.sp, color = palette.secondary)
             }
             when {

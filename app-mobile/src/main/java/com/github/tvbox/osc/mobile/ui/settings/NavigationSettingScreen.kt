@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -183,7 +185,8 @@ fun NavigationSettingScreen(items: List<NavigationItem>, onBack: () -> Unit) {
         Toast.makeText(context, "导航方案已复制", Toast.LENGTH_SHORT).show()
     }
 
-    Column(Modifier.fillMaxSize().horizontalSafePadding()) {
+    val embeddedPane = LocalSettingsEmbedded.current
+    Column(Modifier.fillMaxSize().then(if (embeddedPane) Modifier else Modifier.horizontalSafePadding())) {
         SettingsTopBar(
             title = current?.label ?: "底部导航栏",
             onBack = {
@@ -279,13 +282,13 @@ fun NavigationSettingScreen(items: List<NavigationItem>, onBack: () -> Unit) {
                             .padding(bottom = 12.dp),
                     ) { panel() }
                     // 收起态的抽屉占位，内容滚不到它下面；展开时才盖住参数
-                    if (current == null || current.preview) {
+                    if (!embeddedPane && (current == null || current.preview)) {
                         Spacer(Modifier.height(76.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()))
                     }
                 }
             }
             // 预览抽屉压在内容上，不参与排版
-            if (current == null || current.preview) {
+            if (!embeddedPane && (current == null || current.preview)) {
                 NavigationPreviewDrawer(
                     items = items,
                     current = c,
@@ -546,12 +549,13 @@ private fun PreviewSwitch(label: String, on: Boolean, onClick: () -> Unit) {
         label,
         fontSize = 11.sp,
         fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
-        color = if (on) accent else scheme.onSurfaceVariant,
+        color = if (on) Color.White else scheme.onSurfaceVariant,
         maxLines = 1,
         modifier = Modifier
+            .tvFocusHighlight(shape, scaleAmount = 1f)
             .clip(shape)
-            .background(if (on) accent.copy(alpha = 0.12f) else settingsIdleFill())
-            .border(1.dp, if (on) accent.copy(alpha = 0.4f) else Color.Transparent, shape)
+            .background(if (on) Color.White.copy(alpha = 0.12f) else settingsIdleFill())
+            .border(1.dp, if (on) Color.White.copy(alpha = 0.35f) else Color.Transparent, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
     )
@@ -585,7 +589,7 @@ private fun NavigationPreviewCanvas(
     ) {
         MaterialTheme(colorScheme = previewScheme) {
             Box(modifier.fillMaxWidth().then(if (height != null) Modifier.height(height) else Modifier).clip(corner).background(previewScheme.background)) {
-                Box(Modifier.fillMaxSize().hazeSource(haze)) {
+                Box(Modifier.fillMaxSize().then(if (isTvUi()) Modifier else Modifier.hazeSource(haze))) { // 流畅版 TV 预览不做 haze 捕获（玻璃已实心）
                     if (textured) {
                         PreviewBackdrop(dark)
                     } else {
@@ -646,9 +650,10 @@ private fun NavigationPresetSection(c: NavigationConfig) {
                 Column(
                     Modifier
                         .weight(1f)
+                        .tvFocusHighlight(shape, scaleAmount = 1f)
                         .clip(shape)
-                        .background(settingsIdleFill())
-                        .border(if (selected) 1.5.dp else 1.dp, if (selected) accent else settingsBorder(), shape)
+                        .background(if (selected) Color.White.copy(alpha = 0.10f) else settingsIdleFill())
+                        .border(1.dp, if (selected) Color.White.copy(alpha = 0.35f) else settingsBorder(), shape)
                         .testTag("navPreset-" + preset.name)
                         .clickable { changeNav { it.withPreset(preset) } }
                         .padding(10.dp),

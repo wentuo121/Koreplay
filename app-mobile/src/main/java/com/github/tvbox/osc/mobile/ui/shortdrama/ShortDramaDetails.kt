@@ -54,6 +54,7 @@ import com.github.tvbox.osc.mobile.ui.detail.parseVodLinks
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -179,8 +180,9 @@ fun ShortDramaDetailScreen(
 @Composable
 private fun DramaCoverBackdrop(cover: String, tint: Color, modifier: Modifier, fadeTo: Color) {
     Box(modifier.background(tint)) {
-        if (cover.isNotEmpty()) AsyncImage(model = rememberPicModel(cover), contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().blur(36.dp))
+        // 流畅版 TV：64px 小图解码拉满屏本身就是柔的，不做全屏实时 blur(36)
+        if (cover.isNotEmpty()) AsyncImage(model = rememberPicModel(cover, sizePx = if (isTvUi()) 64 else 480), contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().then(if (isTvUi()) Modifier else Modifier.blur(36.dp)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             0f to Color.Black.copy(alpha = .5f), .55f to Color.Black.copy(alpha = .42f), .82f to lerp(Color.Black.copy(alpha = .42f), fadeTo, .55f), 1f to fadeTo,
         )))
@@ -214,7 +216,7 @@ private fun DramaHeaderText(title: String, info: JSONObject) {
 
 @Composable
 private fun DramaDetailPoster(url: String, modifier: Modifier) {
-    Box(modifier.shadow(12.dp, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = .12f)), contentAlignment = Alignment.Center) {
+    Box(modifier.shadow(if (isTvUi()) 0.dp else 12.dp, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = .12f)), contentAlignment = Alignment.Center) {
         Icon(Icons.Rounded.MovieFilter, null, tint = Color.White.copy(alpha = .4f), modifier = Modifier.size(30.dp))
         DramaPicture(url, Modifier.fillMaxSize())
     }

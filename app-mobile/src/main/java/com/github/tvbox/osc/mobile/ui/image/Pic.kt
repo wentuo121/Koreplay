@@ -79,13 +79,39 @@ private fun parse(raw: String): Pair<String, NetworkHeaders?> {
 /** 旧签名保持不动：已发布的插件按这个 ABI 调用，签名一变它们就得重发 */
 @Composable
 fun rememberPicModel(raw: String?, sizePx: Int? = null): ImageRequest? =
-    rememberPicModelFade(raw, sizePx, 180)
+    rememberPicModelFade(raw, sizePx ?: 480, 0) // 流畅版：海报按卡片实际尺寸解码上限480px，无交叉淡入重绘
+
+/** 详情大图专用：按显示像素解码，放宽 TV 960 上限（单张大图，内存可控） */
+@Composable
+fun rememberPicModelLarge(raw: String?, widthPx: Int, heightPx: Int): ImageRequest? {
+    val context = LocalContext.current
+    // 上限 1600x1600：整屏英雄图/大海报够清晰，单张 ARGB 约 10MB 内，不给小卡走这条
+    val w = widthPx.coerceIn(1, 1600)
+    val h = heightPx.coerceIn(1, 1600)
+    return remember(raw, w, h, context) {
+        if (raw.isNullOrBlank()) return@remember null
+        val (url, headers) = parse(raw)
+        if (url.isEmpty()) null
+        else ImageRequest.Builder(context)
+            .data(url)
+            .apply { headers?.let { httpHeaders(it) } }
+            .size(w, h)
+            .crossfade(0)
+            .build()
+    }
+}
 
 /** 主题预览要自己定渐变时长 */
 @Composable
 fun rememberPicModelFade(raw: String?, sizePx: Int? = null, crossfadeMs: Int = 180): ImageRequest? {
     val context = LocalContext.current
-    return remember(raw, sizePx, crossfadeMs, context) {
+    // 流畅版 TV：显式 ImageRequest 不带 size 会绕过布局约束按原图全尺寸解码
+    // （推荐屏 w780 海报/w1280 剧照给小卡用），且交叉淡入每图多画十几帧。
+    // TV 上统一封顶 960px、关淡入；调用方传了更小尺寸照用小的。手机原样。
+    val tv = com.github.tvbox.osc.mobile.ui.theme.isTvUi()
+    val effSizePx = if (tv) minOf(sizePx ?: 960, 960) else sizePx
+    val effCrossfadeMs = if (tv) 0 else crossfadeMs
+    return remember(raw, effSizePx, effCrossfadeMs, context) {
         if (raw.isNullOrBlank()) return@remember null
         val (url, headers) = parse(raw)
         if (url.isEmpty()) null
@@ -93,8 +119,8 @@ fun rememberPicModelFade(raw: String?, sizePx: Int? = null, crossfadeMs: Int = 1
             .data(url)
             .apply { headers?.let { httpHeaders(it) } }
             // sizePx 用于动图 logo：容器虽小，但按较大分辨率解码，避免动图被压成单帧
-            .apply { sizePx?.let { size(it) } }
-            .crossfade(crossfadeMs)
+            .apply { effSizePx?.let { size(it) } }
+            .crossfade(effCrossfadeMs)
             .build()
     }
 }
@@ -112,4 +138,11 @@ fun picSampleRequest(context: Context, raw: String?, sidePx: Int): ImageRequest?
         .allowHardware(false)
         .bitmapConfig(Bitmap.Config.ARGB_8888)
         .build()
+}
+
+/** 原生 View 海报墙用：解析后的地址+请求头，规则与 Compose 版一致 */
+internal fun picDataAndHeaders(raw: String?): Pair<String, NetworkHeaders?>? {
+    if (raw.isNullOrBlank()) return null
+    val parsed = parse(raw)
+    return if (parsed.first.isEmpty()) null else parsed
 }

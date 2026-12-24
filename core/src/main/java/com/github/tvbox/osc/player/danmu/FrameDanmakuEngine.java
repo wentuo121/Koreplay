@@ -53,6 +53,12 @@ final class FrameDanmakuEngine {
     private static final int MAX_PREFETCH_PER_FRAME = 8;
     private static final int MAX_ADMISSIONS_PER_FRAME = 24;
     private static final int MAX_ACTIVE = 192;
+    /** 同屏上限，TV 盒子弱 GPU 时由宿主调低 */
+    private int maxActive = MAX_ACTIVE;
+
+    void setMaxActive(int value) {
+        maxActive = Math.max(24, Math.min(MAX_ACTIVE, value));
+    }
     /** 拖动后补画的弹幕上限，太密时只取最近的 */
     private static final int MAX_CATCH_UP = 256;
     private static final int MAX_WAITING = 96;
@@ -428,7 +434,7 @@ final class FrameDanmakuEngine {
     /** 拖动后的补画分摊到多个 vsync，暂停时也会把待恢复内容做完。 */
     private void rebuildSome(double t) {
         int processed = 0;
-        while (rebuildCursor < rebuildTo && active.size() < MAX_ACTIVE) {
+        while (rebuildCursor < rebuildTo && active.size() < maxActive) {
             if (processed >= MAX_ADMISSIONS_PER_FRAME || (processed > 0 && System.nanoTime() >= workDeadlineNs)) return;
             processed++;
             int i = rebuildCursor++;
@@ -439,7 +445,7 @@ final class FrameDanmakuEngine {
         }
         // 高级弹幕有独立时长，不能用普通滚动窗口截断。
         int[] specials = comments.specialIndices;
-        while (rebuildSpecial < specials.length && active.size() < MAX_ACTIVE) {
+        while (rebuildSpecial < specials.length && active.size() < maxActive) {
             if (processed >= MAX_ADMISSIONS_PER_FRAME || (processed > 0 && System.nanoTime() >= workDeadlineNs)) return;
             processed++;
             int i = specials[rebuildSpecial++];
@@ -578,7 +584,7 @@ final class FrameDanmakuEngine {
 
     private void admitLive(double t) {
         int processed = 0;
-        while (!liveQueue.isEmpty() && active.size() < MAX_ACTIVE && processed < MAX_ADMISSIONS_PER_FRAME) {
+        while (!liveQueue.isEmpty() && active.size() < maxActive && processed < MAX_ADMISSIONS_PER_FRAME) {
             if (processed++ > 0 && System.nanoTime() >= workDeadlineNs) break;
             FrameSprite s = liveQueue.pollFirst();
             if (Double.isNaN(s.time)) s.time = t;
@@ -618,7 +624,7 @@ final class FrameDanmakuEngine {
                     recycle(waiting.remove(k));
                     continue;
                 }
-                if (active.size() >= MAX_ACTIVE || processed >= MAX_ADMISSIONS_PER_FRAME
+                if (active.size() >= maxActive || processed >= MAX_ADMISSIONS_PER_FRAME
                         || (processed > 0 && System.nanoTime() >= workDeadlineNs)) return;
                 processed++;
                 int result = place(s, t, t);
@@ -669,7 +675,7 @@ final class FrameDanmakuEngine {
             if (preparedCount == 0) preparedFrom = prefetchCursor;
         }
         int processed = 0;
-        while (cursor < n && data.time[cursor] <= t && active.size() < MAX_ACTIVE
+        while (cursor < n && data.time[cursor] <= t && active.size() < maxActive
                 && processed < MAX_ADMISSIONS_PER_FRAME) {
             if (processed++ > 0 && System.nanoTime() >= workDeadlineNs) break;
             int i = cursor++;

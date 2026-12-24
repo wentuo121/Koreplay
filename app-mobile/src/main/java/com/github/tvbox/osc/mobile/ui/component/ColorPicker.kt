@@ -37,6 +37,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.github.tvbox.osc.mobile.ui.player.tvFrostedDialogContainer
+import com.github.tvbox.osc.mobile.ui.player.tvFrostedDialogModifier
 import com.github.tvbox.osc.mobile.ui.theme.parseHexColor
 import com.github.tvbox.osc.mobile.ui.theme.toHexColor
 import com.github.tvbox.osc.mobile.ui.theme.toHsv
@@ -71,7 +73,8 @@ fun ColorPickerDialog(
     val scheme = MaterialTheme.colorScheme
         AlertDialog(
             onDismissRequest = onDismiss,
-            containerColor = scheme.surface,
+            modifier = tvFrostedDialogModifier(),
+            containerColor = tvFrostedDialogContainer() ?: scheme.surface,
             title = { Text(title, color = scheme.onSurface) },
             text = {
                 Column {

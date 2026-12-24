@@ -108,6 +108,9 @@ class LibraryViewModel : ViewModel() {
     }
 
     fun loadFavorites() {
+        // 已在观察就别重查：Room flow 变化自动推送。原每次进收藏页都取消观察、
+        // 全表重查+重映射，进页 CPU 与首帧抢资源。
+        if (favoritesObserver?.isActive == true) return
         favoritesObserver?.cancel()
         favoritesObserver = viewModelScope.launch {
             AppDataManager.get().vodCollectDao.observeAll().asFlow().map { rows -> rows.map { it.toItem() } }
@@ -116,6 +119,9 @@ class LibraryViewModel : ViewModel() {
     }
 
     fun loadHistory(apiUrl: String = RoomDataManger.currentHistoryApi()) {
+        // 同接口已在观察就别重查：原每次进历史页都全表重查+逐条 Gson 解析 dataJson，
+        // 条目多时进页明显卡；新记录由 Room flow 自动推送。
+        if (historyObserver?.isActive == true && _state.value.historyApi == apiUrl) return
         historyObserver?.cancel()
         if (_state.value.historyApi != apiUrl) {
             _state.update { it.copy(historyApi = apiUrl, history = emptyList(), historyLoading = true, totalWatchedMs = 0) }

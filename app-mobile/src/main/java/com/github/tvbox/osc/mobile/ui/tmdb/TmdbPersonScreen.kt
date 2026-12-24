@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -193,10 +194,10 @@ fun TmdbPersonScreen(
                 if (profileUrl.isNotEmpty() && landscape) {
                     // 横屏：模糊放大的同图铺底，人物照按 2:3 放在左侧（标题在照片右边）
                     AsyncImage(
-                        model = rememberPicModel(profileUrl),
+                        model = rememberPicModel(profileUrl, sizePx = if (isTvUi()) 96 else 480),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().blur(28.dp).graphicsLayer { alpha = 0.55f },
+                        modifier = Modifier.fillMaxSize().then(if (isTvUi()) Modifier else Modifier.blur(28.dp)).graphicsLayer { alpha = 0.55f }, // 流畅版 TV 关全屏模糊
                     )
                     AsyncImage(
                         model = rememberPicModel(profileUrl),
@@ -281,7 +282,7 @@ fun TmdbPersonScreen(
                     ) {
                         names.forEach { n ->
                             Surface(
-                                color = scheme.surfaceContainerHighest.copy(alpha = 0.5f),
+                                color = Color.White.copy(alpha = 0.13f),
                                 shape = RoundedCornerShape(6.dp),
                             ) {
                                 Text(
@@ -469,7 +470,7 @@ private fun InfoRow(label: String, value: String?, maxLines: Int = 1) {
 private fun CreditTypeChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Surface(
-        color = if (selected) scheme.primaryContainer else scheme.surfaceContainerHighest.copy(alpha = 0.5f),
+        color = if (selected) scheme.primaryContainer else Color.White.copy(alpha = 0.13f),
         shape = RoundedCornerShape(20.dp),
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))

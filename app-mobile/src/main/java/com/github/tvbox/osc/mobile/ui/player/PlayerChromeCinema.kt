@@ -15,7 +15,9 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -46,7 +48,27 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.material3.CircularProgressIndicator
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,7 +90,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -146,7 +170,6 @@ internal fun CinemaInlineChrome(
     showDanmaku: Boolean = true,
     onMenuOpen: (Boolean) -> Unit = {},
 ) {
-    val shown = if (dragging >= 0f) dragging.toLong() else session.position
     var menu by remember { mutableStateOf(false) }
     MenuHold(menu, onMenuOpen)
 
@@ -213,31 +236,10 @@ internal fun CinemaInlineChrome(
                 segmentAction()
             }
         }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .padding(start = 12.dp, end = 4.dp, bottom = 2.dp)
-                .height(34.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TimeText(formatTime(shown), Color.White, 11.sp, Modifier.widthIn(min = 36.dp))
-            Scrubber(
-                segments = session.visibleSegments,
-                position = shown,
-                duration = session.duration,
-                buffered = session.buffered,
-                idleTrack = 4.dp,
-                activeTrack = 8.dp,
-                onDrag = onDrag,
-                onCommit = onSeekCommit,
-                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-            )
-            TimeText(remainingLabel(shown, session.duration), White72, 11.sp, Modifier.widthIn(min = 44.dp), TextAlign.End)
-            Spacer(Modifier.width(4.dp))
-            if (showDanmaku) DanmakuGlyph(session, box = 34.dp, icon = 19.dp)
-            Glyph(CinemaIcons.Fullscreen, "进入全屏", box = 34.dp, icon = 20.dp, onClick = onToggleFullscreen)
-        }
+        InlineProgressRow(
+            session, dragging, onDrag, onSeekCommit, showDanmaku, onToggleFullscreen,
+            Modifier.align(Alignment.BottomCenter),
+        )
 
         val entries = buildList {
             if (session.canReparse) add(MenuEntry("解析线路", CinemaIcons.Parse) { onOpen(PlayerSheet.Parse) })
@@ -252,6 +254,44 @@ internal fun CinemaInlineChrome(
             maxHeight = maxHeight - 52.dp,
             modifier = Modifier.padding(top = 52.dp, end = 8.dp),
         )
+    }
+}
+
+/** 非全屏底部进度行：单独读 position，tick 不重组整层 chrome */
+@Composable
+private fun InlineProgressRow(
+    session: PlayerSession,
+    dragging: Float,
+    onDrag: (Float) -> Unit,
+    onSeekCommit: (Long) -> Unit,
+    showDanmaku: Boolean,
+    onToggleFullscreen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shown = if (dragging >= 0f) dragging.toLong() else session.position
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 4.dp, bottom = 2.dp)
+            .height(34.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TimeText(formatTime(shown), Color.White, 11.sp, Modifier.widthIn(min = 36.dp))
+        Scrubber(
+            segments = session.visibleSegments,
+            position = shown,
+            duration = session.duration,
+            buffered = session.buffered,
+            idleTrack = 4.dp,
+            activeTrack = 8.dp,
+            onDrag = onDrag,
+            onCommit = onSeekCommit,
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+        )
+        TimeText(remainingLabel(shown, session.duration), White72, 11.sp, Modifier.widthIn(min = 44.dp), TextAlign.End)
+        Spacer(Modifier.width(4.dp))
+        if (showDanmaku) DanmakuGlyph(session, box = 34.dp, icon = 19.dp)
+        Glyph(CinemaIcons.Fullscreen, "进入全屏", box = 34.dp, icon = 20.dp, onClick = onToggleFullscreen)
     }
 }
 
@@ -413,6 +453,7 @@ internal fun CinemaFullscreenChrome(
                         icon = 22.dp,
                         tint = if (session.scale != 0) Lit else Color.White,
                     ) { onOpen(PlayerSheet.Scale) }
+                    Glyph(Icons.Rounded.Audiotrack, "音轨 ${session.tracks(TrackKind.Audio).size} 条", box = 40.dp, icon = 22.dp) { onOpen(PlayerSheet.Audio) }
                     Glyph(CinemaIcons.Sliders, "弹幕设置", box = 40.dp, icon = 22.dp) { onOpen(PlayerSheet.DanmakuSettings) }
                     Glyph(CinemaIcons.ExitFullscreen, "退出全屏", box = 40.dp, icon = 22.dp, onClick = onToggleFullscreen)
                 }
@@ -443,24 +484,23 @@ internal fun CinemaFullscreenChrome(
             if (session.canReparse) add(MenuEntry("解析线路", CinemaIcons.Parse) { onOpen(PlayerSheet.Parse) })
             add(
                 if (session.skipIntro > 0) {
-                    MenuEntry("片头 ${session.skipIntro} 秒", CinemaIcons.Intro, "点按清除", checked = true) {
-                        session.setSkip(0, session.skipOutro)
+                    MenuEntry("片头 ${session.skipIntro} 秒", CinemaIcons.Intro, "点按重新截取", checked = true) {
+                        session.captureSkipIntro()
                     }
                 } else {
                     MenuEntry("设为片头", CinemaIcons.Intro, formatTime(session.position)) {
-                        session.setSkip((session.position / 1000L).toInt(), session.skipOutro)
+                        session.captureSkipIntro()
                     }
                 },
             )
             add(
                 if (session.skipOutro > 0) {
-                    MenuEntry("片尾 ${session.skipOutro} 秒", CinemaIcons.Outro, "点按清除", checked = true) {
-                        session.setSkip(session.skipIntro, 0)
+                    MenuEntry("片尾 ${session.skipOutro} 秒", CinemaIcons.Outro, "点按重新截取", checked = true) {
+                        session.captureSkipOutro()
                     }
                 } else {
                     MenuEntry("设为片尾", CinemaIcons.Outro, remainingLabel(session.position, session.duration)) {
-                        val remain = ((session.duration - session.position) / 1000L).toInt()
-                        session.setSkip(session.skipIntro, remain)
+                        session.captureSkipOutro()
                     }
                 },
             )
@@ -475,6 +515,549 @@ internal fun CinemaFullscreenChrome(
             maxHeight = maxHeight - barTop - 60.dp,
             modifier = Modifier.padding(top = barTop + 48.dp, end = side - 4.dp),
         )
+    }
+}
+
+// ================================================================ TV 全屏（蜂蜜TV式底部控件条）
+
+/**
+ * TV 全屏专用控件（方案C蜂蜜骨架+月光磨砂皮），替代影院 chrome：顶部片名/状态胶囊，
+ * 底部液态玻璃坞 10 个文字钮（暂停/选集/音轨/字幕/弹幕/倍速/亮度/跳过片头/跳过片尾/设置，标签完整），
+ * 退出全屏收进「设置」面板；进度条在坞内按钮上方，左已播、右剩余/总时长。
+ * 无侧栏小圆钮、无中央三键。手机版不走这里。
+ *
+ * 焦点：每钮 [tvFocusHighlight]（放大）+ 焦点时实心蓝底白字白边；左右键按按钮链走
+ * （[focusProperties] 锁定，不靠几何搜索猜），上下键停在原钮（唤出/收起归宿主蜂蜜按键逻辑）。
+ * 面板（选集/设置等）打开时 [trapFocus]=false，解除锁定让方向键能进面板；
+ * 唤出时宿主把焦点落到 [firstFocus]（第一个/播放键）。焦点移动/点按经 [onUserActivity] 重置 5 秒隐藏。
+ */
+@Composable
+internal fun TvFullscreenChrome(
+    segmentAction: (@Composable () -> Unit)?,
+    session: PlayerSession,
+    statusTop: Dp,
+    navBottom: Dp,
+    dragging: Float,
+    onDrag: (Float) -> Unit,
+    onSeekCommit: (Long) -> Unit,
+    title: String,
+    episodeName: String,
+    onToggleFullscreen: () -> Unit,
+    onOpen: (PlayerSheet) -> Unit,
+    firstFocus: FocusRequester,
+    trapFocus: Boolean,
+    onUserActivity: () -> Unit,
+    hasPrev: Boolean = false,
+    hasNext: Boolean = false,
+    onPrev: () -> Unit = {},
+    onNext: () -> Unit = {},
+) {
+    // position 只在 TvDockProgress 里读：400ms 进度 tick 不再整坞（12 钮）重组
+    val speedOn = abs(session.speed - 1f) > 0.001f
+    // 进度条 + 底部控件条 + 顶部状态与小窗同一套「月光磨砂」，不再一黑一白各搭各的
+    val frosted = rememberTvFrostedPalette()
+    // 底部坞专用低调色：去亮蓝 accent（进度/缓冲/滑钮改白灰），实心深底融进画面
+    val dockPalette = remember(frosted) {
+        frosted.copy(
+            accent = Color.White,
+            onAccent = Color(0xFF14181F),
+            label = Color(0xFFF2F5F9),
+            secondary = Color(0xFFB8C0CC),
+            separator = Color.White.copy(alpha = 0.10f),
+            fill = Color(0xFF1B2029),
+            fillStrong = Color(0xFF2A3038),
+        )
+    }
+    // 12 个文字钮各一个焦点请求器，第一个用宿主的（唤出落焦点）；左右链首尾循环（暂停左→设置，设置右→暂停）。
+    val requesters = remember(firstFocus) { listOf(firstFocus) + List(11) { FocusRequester() } }
+    var settingsMenu by remember { mutableStateOf(false) }
+    // 设置面板打开时解除坞的焦点锁定，方向键进面板行；关面板焦点回「设置」钮
+    val dockTrap = trapFocus && !settingsMenu
+    fun leftOf(index: Int) = requesters[(index - 1 + requesters.size) % requesters.size]
+    fun rightOf(index: Int) = requesters[(index + 1) % requesters.size]
+
+    Box(Modifier.fillMaxSize()) {
+        // 只压上下两头，中段通透（不做影院式整体压暗）
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.38f),
+                        0.22f to Color.Transparent,
+                        0.62f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.30f),
+                    ),
+                ),
+        )
+
+        // ---------------- 顶部：左片名、右网速/时间，纯文字小行无框（靠文字阴影压画面）
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .padding(start = 44.dp, end = 44.dp, top = statusTop + 22.dp),
+        ) {
+            Text(
+                if (episodeName.isNotBlank()) "$title · $episodeName" else title,
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(shadow = TextShade),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .widthIn(max = 520.dp),
+            )
+            // 右上网速/时间与左上标题同款纯文字，不再套蓝胶囊大框
+            StatusLine(
+                session,
+                modifier = Modifier.align(Alignment.TopEnd),
+                palette = frosted,
+                plain = true,
+            )
+        }
+
+        // ---------------- 底部：时间 + 进度条 + 控件条收进同一块低调实心深色坞
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .padding(start = 44.dp, end = 44.dp, bottom = navBottom + 24.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0xF214181F))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
+                .padding(horizontal = 18.dp, vertical = 6.dp),
+        ) {
+            if (segmentAction != null) {
+                Box(Modifier.align(Alignment.End).padding(bottom = 8.dp)) { segmentAction() }
+            }
+            TvDockProgress(session, dragging, dockPalette, onDrag, onSeekCommit)
+            // 进度与控件之间一条磨砂分隔线，整坞是一件东西
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(dockPalette.separator),
+            )
+            Spacer(Modifier.height(4.dp))
+            // 文字标签坞：按字数分配宽度，标签完整不截断；状态小字在标签下整行显示
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvBarButton(
+                    desc = if (session.playing) "暂停" else "播放",
+                    icon = if (session.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    loading = isBuffering(session),
+                    requester = requesters[0], left = leftOf(0), right = rightOf(0),
+                    trapFocus = dockTrap, onUserActivity = onUserActivity, palette = dockPalette,
+                    modifier = Modifier.weight(1f),
+                ) { session.togglePlay() }
+                TvBarButton(
+                    desc = "上一集", enabled = hasPrev,
+                    requester = requesters[1], left = leftOf(1), right = rightOf(1),
+                    trapFocus = dockTrap, onUserActivity = onUserActivity, palette = dockPalette,
+                    modifier = Modifier.weight(1.15f),
+                ) { if (hasPrev) onPrev() }
+                TvBarButton(
+                    desc = "下一集", enabled = hasNext,
+                    requester = requesters[2], left = leftOf(2), right = rightOf(2),
+                    trapFocus = dockTrap, onUserActivity = onUserActivity, palette = dockPalette,
+                    modifier = Modifier.weight(1.15f),
+                ) { if (hasNext) onNext() }
+                TvBarButton(
+                    desc = "选集", icon = Icons.Rounded.FormatListBulleted,
+                    requester = requesters[3], left = leftOf(3), right = rightOf(3),
+                    trapFocus = dockTrap, onUserActivity = onUserActivity, palette = dockPalette,
+                    modifier = Modifier.weight(1f),
+                ) { onOpen(PlayerSheet.Episodes) }
+                TvBarButton(
+                    desc = "音轨", status = "${session.tracks(TrackKind.Audio).size}条",
+                    requester = requesters[4], left = leftOf(4), right = rightOf(4),
+                    trapFocus = dockTrap, onUserActivity = onUserActivity, palette = dockPalette,
+                    modifier = Modifier.weight(1.15f),
+                ) { onOpen(PlayerSheet.Audio) }
+                TvBarButton(
+                    desc = "字幕", status = if (session.subtitleOn) "开" else "关", off = !session.subtitleOn,
+                    active = session.subtitleOn,
+                    requester = requesters[5], left = leftOf(5), right = rightOf(5),
+                    trapFocus = dockTrap, onUserActivity = onUserActivity, palette = dockPalette,
+                    modifier = Modifier.weight(1f),
+                ) { onOpen(PlayerSheet.Subtitle) }
+                TvBarButton(
+                    desc = "弹幕", status = if (session.danmakuOn) "开" else "关", off = !session.danmakuOn,
+                    active = session.danmakuOn,
+                    requester = requesters[6], left = leftOf(6), right = rightOf(6),
+                    trapFocus = dockTrap, onUserActivity = onUserActivity, palette = dockPalette,
+                    modifier = Modifier.weight(1.1f),
+                ) { session.toggleDanmaku() }
+                TvBarButton(
+                    icon = Icons.Rounded.Speed,
+                    desc = "倍速", status = if (session.speed == 1f) "1.0×" else formatSpeedLabel(session.speed).replace('x', '×'),
+                    active = speedOn,
+                    requester = requesters[7], left = leftOf(7), right = rightOf(7),
+                    trapFocus = dockTrap, onUserActivity = onUserActivity, palette = dockPalette,
+                    modifier = Modifier.weight(1.1f),
+                ) { onOpen(PlayerSheet.Speed) }
+                TvBarButton(
+                    desc = "亮度", icon = Icons.Rounded.WbSunny,
+                    requester = requesters[8], left = leftOf(8), right = rightOf(8),
+                    trapFocus = dockTrap, onUserActivity = onUserActivity, palette = dockPalette,
+                    modifier = Modifier.weight(1f),
+                ) { onOpen(PlayerSheet.Brightness) }
+                // 蜂蜜逻辑：点按截取实时位置（已设也能重新截取），上下键 ±1 秒微调，
+                // 长按清除；已设时标签直接显示时间，和蜂蜜按钮变时间一致
+                TvBarButton(
+                    icon = Icons.Rounded.SkipPrevious,
+                    desc = "跳过片头", status = if (session.skipIntro > 0) formatTime(session.skipIntro * 1000L) else null,
+                    active = session.skipIntro > 0,
+                    requester = requesters[9], left = leftOf(9), right = rightOf(9),
+                    trapFocus = dockTrap, onUserActivity = onUserActivity, palette = dockPalette,
+                    modifier = Modifier.weight(1.9f),
+                    onLongClick = { session.clearSkipIntro() },
+                    onAdjust = { session.adjustSkipIntro(it) },
+                ) {
+                    // 已设且还在片头区：点按直接跳到片头后；否则截取当前位置
+                    if (session.skipIntro > 0 && session.position < session.skipIntro * 1000L) {
+                        onSeekCommit(session.skipIntro * 1000L)
+                    } else session.captureSkipIntro()
+                }
+                TvBarButton(
+                    icon = Icons.Rounded.SkipNext,
+                    desc = "跳过片尾", status = if (session.skipOutro > 0) formatTime(session.skipOutro * 1000L) else null,
+                    active = session.skipOutro > 0,
+                    requester = requesters[10], left = leftOf(10), right = rightOf(10),
+                    trapFocus = dockTrap, onUserActivity = onUserActivity, palette = dockPalette,
+                    modifier = Modifier.weight(1.9f),
+                    onLongClick = { session.clearSkipOutro() },
+                    onAdjust = { session.adjustSkipOutro(it) },
+                ) {
+                    // 已设且已进片尾区：点按直接续下一集（不再只是重截取不跳）；
+                    // 未设/未进区：截取剩余时长，下一集到点自动跳，再点一次本集续播
+                    val remain = session.duration - session.position
+                    if (session.skipOutro > 0 && hasNext && remain in 1..(session.skipOutro * 1000L + 2000L)) {
+                        onNext()
+                    } else session.captureSkipOutro()
+                }
+                TvBarButton(
+                    desc = "设置", icon = Icons.Rounded.Settings,
+                    active = settingsMenu,
+                    requester = requesters[11], left = leftOf(11), right = rightOf(11),
+                    trapFocus = dockTrap, onUserActivity = onUserActivity, palette = dockPalette,
+                    modifier = Modifier.weight(1f),
+                ) { settingsMenu = !settingsMenu }
+            }
+        }
+
+        // 设置面板：音轨 / 退出全屏从坞上移进来，更多设置仍走原 PlayerSheet.Settings
+        if (settingsMenu) {
+            TvSettingsMenu(
+                audioCount = session.tracks(TrackKind.Audio).size,
+                palette = dockPalette,
+                onUserActivity = onUserActivity,
+                onDismiss = {
+                    settingsMenu = false
+                    runCatching { requesters[11].requestFocus() }
+                },
+                onAudio = { settingsMenu = false; onOpen(PlayerSheet.Audio) },
+                onExitFullscreen = { settingsMenu = false; onToggleFullscreen() },
+                onMoreSettings = { settingsMenu = false; onOpen(PlayerSheet.Settings) },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 44.dp, bottom = navBottom + 176.dp),
+            )
+        }
+    }
+}
+
+/** 坞内时间 + 进度条：单独读 position/buffered，进度 tick 只重组这一小块 */
+@Composable
+private fun TvDockProgress(
+    session: PlayerSession,
+    dragging: Float,
+    palette: TvFrostedPalette,
+    onDrag: (Float) -> Unit,
+    onSeekCommit: (Long) -> Unit,
+) {
+    val shown = if (dragging >= 0f) dragging.toLong() else session.position
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TimeText(formatTime(shown), palette.label, 14.sp, shadow = false)
+        Spacer(Modifier.weight(1f))
+        TimeText(
+            if (session.duration > 0) {
+                "${remainingLabel(shown, session.duration)} / ${formatTime(session.duration)}"
+            } else {
+                "--:--"
+            },
+            palette.secondary,
+            14.sp,
+            shadow = false,
+        )
+    }
+    Scrubber(
+        palette = palette,
+        segments = session.visibleSegments,
+        position = shown,
+        duration = session.duration,
+        buffered = session.buffered,
+        idleTrack = 6.dp,
+        activeTrack = 10.dp,
+        introSec = session.skipIntro,
+        outroSec = session.skipOutro,
+        onDrag = onDrag,
+        onCommit = onSeekCommit,
+    )
+}
+
+/** TV 底部液态玻璃坞钮：文字标签胶囊，焦点白胶囊深色字，状态小字在标签下整行（不裁切） */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TvBarButton(
+    desc: String,
+    status: String? = null,
+    off: Boolean = false,
+    requester: FocusRequester,
+    left: FocusRequester,
+    right: FocusRequester,
+    trapFocus: Boolean,
+    onUserActivity: () -> Unit,
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+    loading: Boolean = false,
+    palette: TvFrostedPalette,
+    icon: ImageVector? = null,
+    glyph: String? = null,
+    onLongClick: (() -> Unit)? = null,
+    onAdjust: ((Int) -> Unit)? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
+    var focused by remember { mutableStateOf(false) }
+    val pillScale by animateFloatAsState(if (focused) 1.03f else 1f, tween(60), label = "tvDockPillScale")
+    Column(
+        modifier
+            .height(40.dp)
+            .focusRequester(requester)
+            .focusProperties {
+                if (trapFocus) {
+                    this.left = left
+                    this.right = right
+                    up = requester
+                    down = requester
+                } else {
+                    this.left = FocusRequester.Default
+                    this.right = FocusRequester.Default
+                    up = FocusRequester.Default
+                    down = FocusRequester.Default
+                }
+            }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onUserActivity()
+            }
+            .onPreviewKeyEvent { event ->
+                // 蜂蜜式微调：焦点在片头/片尾钮上时上下键 ±1 秒，不移焦点
+                if (onAdjust != null && focused && event.type == KeyEventType.KeyDown) {
+                    when (event.key) {
+                        Key.DirectionUp -> { onUserActivity(); onAdjust(1); true }
+                        Key.DirectionDown -> { onUserActivity(); onAdjust(-1); true }
+                        else -> false
+                    }
+                } else {
+                    false
+                }
+            }
+            .pressFeedback(source)
+            .combinedClickable(
+                interactionSource = source,
+                indication = null,
+                onLongClick = onLongClick?.let { longClick ->
+                    { onUserActivity(); longClick() }
+                },
+            ) {
+                onUserActivity()
+                onClick()
+            }
+            .padding(horizontal = 3.dp, vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        val fg = when { !enabled -> palette.label.copy(alpha = 0.32f); focused -> Color(0xFF141433); off -> palette.label.copy(alpha = 0.55f); else -> palette.label }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+                .then(
+                    if (focused || pillScale != 1f) {
+                        Modifier.graphicsLayer {
+                            scaleX = pillScale
+                            scaleY = pillScale
+                        }
+                    } else Modifier,
+                )
+                .background(
+                    if (focused) Color.White else Color.White.copy(alpha = 0.06f),
+                    RoundedCornerShape(999.dp),
+                )
+                .border(
+                    1.dp,
+                    if (focused) Color.White else Color.White.copy(alpha = 0.12f),
+                    RoundedCornerShape(999.dp),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (loading) {
+                CircularProgressIndicator(
+                    color = if (focused) Color(0xFF141433) else Color.White,
+                    trackColor = palette.fillStrong,
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else {
+                Text(
+                    if (status != null) "$desc $status" else desc,
+                    color = fg,
+                    fontSize = if (status != null) 13.sp else 15.sp,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (focused || active) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * TV「设置」面板（方案C）：坞上只留 9 钮，音轨选择 / 退出全屏移到这里，
+ * 更多设置仍打开原 PlayerSheet.Settings（里面本来就有音轨选择，这里是直达入口）。
+ * 焦点：打开落第一行，上下显式链、左右停在原行；返回关面板并把焦点还给「设置」钮。
+ */
+@Composable
+private fun TvSettingsMenu(
+    audioCount: Int,
+    palette: TvFrostedPalette,
+    onUserActivity: () -> Unit,
+    onDismiss: () -> Unit,
+    onAudio: () -> Unit,
+    onExitFullscreen: () -> Unit,
+    onMoreSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BackHandler(onBack = onDismiss)
+    val rows = remember { List(3) { FocusRequester() } }
+    LaunchedEffect(Unit) { runCatching { rows[0].requestFocus() } }
+    Column(
+        modifier
+            .width(308.dp)
+            .tvFrostedGlass(RoundedCornerShape(24.dp), palette)
+            .padding(horizontal = 10.dp, vertical = 12.dp),
+    ) {
+        Text(
+            "设置",
+            color = palette.label,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
+        )
+        TvSettingsMenuRow(
+            label = "音轨选择",
+            value = "$audioCount 条",
+            icon = Icons.Rounded.Audiotrack,
+            requester = rows[0], up = rows[0], down = rows[1],
+            palette = palette, onUserActivity = onUserActivity, onClick = onAudio,
+        )
+        TvSettingsMenuRow(
+            label = "退出全屏",
+            value = null,
+            icon = CinemaIcons.ExitFullscreen,
+            requester = rows[1], up = rows[0], down = rows[2],
+            palette = palette, onUserActivity = onUserActivity, onClick = onExitFullscreen,
+        )
+        TvSettingsMenuRow(
+            label = "更多设置",
+            value = null,
+            icon = CinemaIcons.Gear,
+            requester = rows[2], up = rows[1], down = rows[2],
+            palette = palette, onUserActivity = onUserActivity, onClick = onMoreSettings,
+        )
+    }
+}
+
+@Composable
+private fun TvSettingsMenuRow(
+    label: String,
+    value: String?,
+    icon: ImageVector,
+    requester: FocusRequester,
+    up: FocusRequester,
+    down: FocusRequester,
+    palette: TvFrostedPalette,
+    onUserActivity: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .focusRequester(requester)
+            .tvFocusHighlight(shape, scaleAmount = 1f, outlineInset = 2.dp)
+            .focusProperties {
+                this.up = up
+                this.down = down
+                left = requester
+                right = requester
+            }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onUserActivity()
+            }
+            .clip(shape)
+            .background(
+                if (focused) {
+                    Brush.horizontalGradient(listOf(Color.White.copy(alpha=0.22f), Color.White.copy(alpha=0.16f)))
+                } else {
+                    Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                },
+            )
+            .clickable {
+                onUserActivity()
+                onClick()
+            }
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (focused) palette.onAccent else palette.label,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            label,
+            color = if (focused) palette.onAccent else palette.label,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.weight(1f),
+        )
+        if (value != null) {
+            Text(
+                value,
+                color = if (focused) palette.onAccent else palette.secondary,
+                fontSize = 14.sp,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 
@@ -698,6 +1281,7 @@ private fun CenterGlyph(
         Modifier
             .peekTooltip(label)
             .size(box)
+            .tvFocusHighlight(CircleShape)
             .pressFeedback(source)
             .clip(CircleShape)
             .clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick),
@@ -772,6 +1356,7 @@ private fun GlassCircle(
         Modifier
             .peekTooltip(label)
             .size(size)
+            .tvFocusHighlight(CircleShape)
             .pressFeedback(source)
             .clip(CircleShape)
             .background(GlassFill)
@@ -839,15 +1424,25 @@ private fun SpeedText(speed: Float, onClick: () -> Unit) {
 
 /** 状态：网速 · 时钟 · 电量 */
 @Composable
-private fun StatusLine(session: PlayerSession, modifier: Modifier = Modifier) {
+private fun StatusLine(
+    session: PlayerSession,
+    modifier: Modifier = Modifier,
+    palette: TvFrostedPalette? = null,
+    plain: Boolean = false,
+) {
     val clock = rememberClock()
     val battery = rememberBatteryLevel()
+    val main = if (plain) Color.White else palette?.label ?: White72
+    val sub = if (plain) White72 else palette?.secondary ?: White50
+    val style = Mono.merge(TextStyle(shadow = TextShade))
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         formatHeaderSpeed(session.tcpSpeed)?.let {
-            Text(it, color = White50, fontSize = 11.sp, style = Mono.merge(TextStyle(shadow = TextShade)))
+            Text(it, color = sub, fontSize = 11.sp, style = style)
             Spacer(Modifier.width(8.dp))
         }
-        Text(clock, color = White72, fontSize = 12.sp, fontWeight = FontWeight.Medium, style = Mono.merge(TextStyle(shadow = TextShade)))
+        Text(clock, color = main, fontSize = 12.sp, fontWeight = FontWeight.Medium, style = style)
+        // 电视盒子没电池，磨砂状态胶囊里只留网速 + 时钟
+        if (palette != null) return@Row
         Spacer(Modifier.width(8.dp))
         val color = if (battery in 1..19) Color(0xFFFF453A) else White72
         Box(
@@ -879,6 +1474,7 @@ private fun TimeText(
     size: TextUnit,
     modifier: Modifier = Modifier,
     align: TextAlign = TextAlign.Start,
+    shadow: Boolean = true,
 ) {
     Text(
         text,
@@ -887,7 +1483,7 @@ private fun TimeText(
         fontWeight = FontWeight.Medium,
         maxLines = 1,
         textAlign = align,
-        style = Mono.merge(TextStyle(shadow = TextShade)),
+        style = if (shadow) Mono.merge(TextStyle(shadow = TextShade)) else Mono,
         modifier = modifier,
     )
 }
@@ -1003,6 +1599,7 @@ private fun Scrubber(
     segments: List<com.github.tvbox.osc.mobile.data.Segment> = emptyList(),
     introSec: Int = 0,
     outroSec: Int = 0,
+    palette: TvFrostedPalette? = null,
 ) {
     val total = duration.coerceAtLeast(1L)
     var touch by remember { mutableFloatStateOf(-1f) }
@@ -1019,6 +1616,13 @@ private fun Scrubber(
     val density = LocalDensity.current
 
     BoxWithConstraints(modifier.fillMaxWidth().height(24.dp).testTag("playerSeekBar")) {
+        val progressBrush = remember(maxWidth) {
+            Brush.horizontalGradient(
+                listOf(Color.White.copy(alpha = 0.55f), Color.White),
+                startX = 0f,
+                endX = with(density) { maxWidth.toPx() },
+            )
+        }
         if (bubble > 0.01f) {
             val bubbleWidth = 66.dp
             val x = with(density) {
@@ -1028,7 +1632,7 @@ private fun Scrubber(
             }
             Text(
                 formatTime((total * fraction).toLong()),
-                color = Color.Black,
+                color = palette?.label ?: Color.Black,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
@@ -1042,8 +1646,13 @@ private fun Scrubber(
                         scaleY = 0.85f + 0.15f * bubble
                     }
                     .width(bubbleWidth)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color.White)
+                    .then(
+                        if (palette != null) {
+                            Modifier.tvFrostedGlass(RoundedCornerShape(12.dp), palette)
+                        } else {
+                            Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White)
+                        },
+                    )
                     .padding(vertical = 5.dp),
             )
         }
@@ -1077,18 +1686,35 @@ private fun Scrubber(
             val cy = size.height / 2f
             val top = cy - h / 2f
             val r = CornerRadius(h / 2f, h / 2f)
-            drawRoundRect(Color(0x47FFFFFF), Offset(0f, top), Size(size.width, h), r)
-            drawRoundRect(Color(0x38FFFFFF), Offset(0f, top), Size(size.width * (buffered / 100f), h), r)
+            // 磨砂坞里：轨道是玻璃凹槽，已播是青→蓝→紫→桃渐变，和小窗光晕同色系
+            drawRoundRect(palette?.fillStrong ?: Color(0x47FFFFFF), Offset(0f, top), Size(size.width, h), r)
+            drawRoundRect(
+                palette?.accent?.copy(alpha = 0.28f) ?: Color(0x38FFFFFF),
+                Offset(0f, top), Size(size.width * (buffered / 100f), h), r,
+            )
             val lane = h / 2f + 2.dp.toPx()
             if (introSec > 0 && introFraction > 0f) {
                 drawSkipZone(0f, introFraction, cy, lane, Color(0x4064B5FF), Color(0x2064B5FF))
-                drawBoundary(introFraction, cy, lane, Lit)
+                drawBoundary(introFraction, cy, lane, palette?.accent ?: Lit)
             }
             if (outroSec > 0 && outroStart < 1f) {
                 drawSkipZone(outroStart, 1f, cy, lane, Color(0x1AFFFFFF), Color(0x33FFFFFF))
-                drawBoundary(outroStart, cy, lane, Color.White)
+                drawBoundary(outroStart, cy, lane, palette?.secondary ?: Color.White)
             }
-            drawRoundRect(Color.White, Offset(0f, top), Size(size.width * fraction, h), r)
+            if (palette != null) {
+                drawRoundRect(
+                    progressBrush,
+                    Offset(0f, top), Size(size.width * fraction, h), r,
+                )
+                // 珍珠滑钮：白芯 + 强调色描边，坐在渐变末端
+                val thumbX = (size.width * fraction).coerceIn(h / 2f, size.width - h / 2f)
+                val thumbR = h * 0.95f
+                drawCircle(palette.accent.copy(alpha = 0.25f), thumbR * 1.7f, Offset(thumbX, cy))
+                drawCircle(Color.White, thumbR, Offset(thumbX, cy))
+                drawCircle(palette.accent, thumbR, Offset(thumbX, cy), style = Stroke(width = 2.dp.toPx()))
+            } else {
+                drawRoundRect(Color.White, Offset(0f, top), Size(size.width * fraction, h), r)
+            }
             drawSegments(segments, duration, cy)
         }
     }
@@ -1105,10 +1731,14 @@ private fun Modifier.pressFeedback(source: MutableInteractionSource): Modifier =
         label = "pressScale",
     )
     val alpha by animateFloatAsState(if (pressed) 0.6f else 1f, tween(90), label = "pressAlpha")
-    graphicsLayer {
-        scaleX = scale
-        scaleY = scale
-        this.alpha = alpha
+    if (pressed || scale != 1f || alpha != 1f) {
+        graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            this.alpha = alpha
+        }
+    } else {
+        this
     }
 }
 

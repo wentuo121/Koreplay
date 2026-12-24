@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.data.CategoryItem
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 
 /** 分类超过 5 个时从分类栏下拉打开的全部分类 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -89,6 +90,7 @@ fun CategorySheet(
                     tint = scheme.onSurfaceVariant,
                     modifier = Modifier
                         .size(22.dp)
+                        .tvFocusHighlight(androidx.compose.foundation.shape.CircleShape)
                         .clickable(onClick = onDismiss),
                 )
             }
@@ -138,6 +140,7 @@ private fun CategoryCell(
         Modifier
             .width(width)
             .height(46.dp)
+            .tvFocusHighlight(RoundedCornerShape(10.dp))
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) scheme.primaryContainer else scheme.surface)
             .border(

@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -499,9 +500,10 @@ private fun RecentIconTile(ref: String, selected: Boolean, onClick: () -> Unit, 
         Modifier
             .size(40.dp)
             .testTag("navRecentIcon")
+            .tvFocusHighlight(shape, scaleAmount = 1f)
             .clip(shape)
-            .background(if (selected) accent.copy(alpha = .14f) else settingsIdleFill())
-            .border(1.dp, if (selected) accent else Color.Transparent, shape)
+            .background(if (selected) Color.White.copy(alpha = .12f) else settingsIdleFill())
+            .border(1.dp, if (selected) Color.White.copy(alpha = .35f) else Color.Transparent, shape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -527,14 +529,15 @@ private fun IconActionChip(label: String, selected: Boolean, enabled: Boolean = 
         fontSize = 13.sp,
         color = when {
             !enabled -> scheme.onSurfaceVariant.copy(alpha = .4f)
-            selected -> accent
+            selected -> Color.White
             else -> scheme.onSurfaceVariant
         },
         maxLines = 1,
         modifier = Modifier
+            .tvFocusHighlight(shape, scaleAmount = 1f)
             .clip(shape)
-            .background(if (selected) accent.copy(alpha = .12f) else settingsIdleFill())
-            .border(1.dp, if (selected) accent.copy(alpha = .4f) else Color.Transparent, shape)
+            .background(if (selected) Color.White.copy(alpha = .12f) else settingsIdleFill())
+            .border(1.dp, if (selected) Color.White.copy(alpha = .35f) else Color.Transparent, shape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     )
@@ -556,16 +559,17 @@ private fun IconGrid(pool: List<NavigationItem>, selected: String, onSelect: (St
                         Modifier
                             .weight(1f)
                             .height(40.dp)
+                            .tvFocusHighlight(shape, scaleAmount = 1f)
                             .clip(shape)
-                            .background(if (on) accent.copy(alpha = .14f) else settingsIdleFill())
-                            .border(1.dp, if (on) accent else Color.Transparent, shape)
+                            .background(if (on) Color.White.copy(alpha = .12f) else settingsIdleFill())
+                            .border(1.dp, if (on) Color.White.copy(alpha = .35f) else Color.Transparent, shape)
                             .clickable { onSelect(ref) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             entry.icon,
                             contentDescription = entry.label,
-                            tint = if (on) accent else scheme.onSurfaceVariant,
+                            tint = if (on) Color.White else scheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
                     }

@@ -34,6 +34,22 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +57,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -58,7 +75,7 @@ import kotlin.math.roundToInt
  */
 
 /** 菜单选中蓝 */
-internal val ProSelectedBlue = Color(0xFF8EC5FF)
+internal val ProSelectedBlue = Color.White
 
 /**
  * 最小弹出菜单：不占满屏、不带遮罩，点空白处关闭，采用深色、圆角 18。
@@ -78,6 +95,8 @@ internal fun ProMenuPopover(
     // 菜单底边留 offsetY 的空间，顶上再留 24dp，超出的部分内部滚动
     val maxMenuH = (screenH - 140.dp).coerceAtLeast(160.dp)
     val twoColumns = items.size > 5 && screenW >= 420.dp
+    val tvFrosted = panelTvFocusEnabled()
+    val frosted = rememberTvFrostedPalette()
 
     Box(Modifier.fillMaxSize()) {
         Box(
@@ -96,17 +115,24 @@ internal fun ProMenuPopover(
             modifier = Modifier.align(alignment),
         ) {
         val cinema = PlaybackPrefs.iosPanels()
+        val shape = RoundedCornerShape(if (tvFrosted) 22.dp else if (cinema) 14.dp else 18.dp)
         Column(
             Modifier
                 .offset(y = offsetY)
                 .padding(horizontal = 12.dp)
                 .widthIn(min = if (cinema) 180.dp else 148.dp, max = 260.dp)
                 .heightIn(max = maxMenuH)
-                .clip(RoundedCornerShape(if (cinema) 14.dp else 18.dp))
-                .background(if (cinema) Color(0xF21C1C1E) else Color(0xF014171B))
-                .then(if (cinema) Modifier.border(0.5.dp, Color(0x26FFFFFF), RoundedCornerShape(14.dp)) else Modifier)
+                .then(
+                    if (tvFrosted) {
+                        Modifier.tvFrostedGlass(shape, frosted)
+                    } else {
+                        Modifier.clip(shape)
+                            .background(if (cinema) Color(0xF21C1C1E) else Color(0xF014171B))
+                            .then(if (cinema) Modifier.border(0.5.dp, Color(0x26FFFFFF), shape) else Modifier)
+                    },
+                )
                 .verticalScroll(rememberScrollState())
-                .padding(vertical = if (cinema) 0.dp else 6.dp),
+                .padding(vertical = if (cinema && !tvFrosted) 0.dp else 6.dp),
         ) {
             if (twoColumns) {
                 items.chunked(2).forEach { rowItems ->
@@ -120,8 +146,11 @@ internal fun ProMenuPopover(
             } else {
                 items.forEachIndexed { index, item ->
                     // 影院样式：iOS 菜单行间细分隔线
-                    if (cinema && index > 0) {
-                        Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color(0x1FFFFFFF)))
+                    if ((cinema || tvFrosted) && index > 0) {
+                        Box(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp)
+                                .background(if (tvFrosted) frosted.separator else Color(0x1FFFFFFF)),
+                        )
                     }
                     ProMenuCell(item)
                 }
@@ -134,10 +163,24 @@ internal fun ProMenuPopover(
 @Composable
 private fun ProMenuCell(item: ProOption, modifier: Modifier = Modifier) {
     val cinema = PlaybackPrefs.iosPanels()
-    val selectedColor = if (cinema) Color.White else ProSelectedBlue
+    val tvFrosted = panelTvFocusEnabled()
+    val frosted = rememberTvFrostedPalette()
+    val selectedColor = if (tvFrosted) frosted.accent else if (cinema) Color.White else ProSelectedBlue
+    // 遥控：选中项打开即落焦点（倍速之前根本选不了就是没人接焦点），焦点白底
+    val requester = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(item.selected) {
+        if (item.selected) { delay(140); runCatching { requester.requestFocus() } }
+    }
     Row(
         modifier
             .fillMaxWidth()
+            .focusRequester(requester)
+            .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 3.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .then(if (tvFrosted) Modifier.padding(horizontal = 6.dp) else Modifier)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (focused) Color.White else Color.Transparent)
             .clickable { item.onClick() }
             .padding(
                 start = 14.dp,
@@ -151,14 +194,24 @@ private fun ProMenuCell(item: ProOption, modifier: Modifier = Modifier) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (item.selected) selectedColor else Color(0xC2FFFFFF),
+                tint = when {
+                    focused -> Color(0xFF141433)
+                    item.selected -> selectedColor
+                    tvFrosted -> frosted.secondary
+                    else -> Color(0xC2FFFFFF)
+                },
                 modifier = Modifier.size(17.dp),
             )
             Spacer(Modifier.width(10.dp))
         }
         Text(
             text = item.title,
-            color = if (item.selected) selectedColor else Color.White,
+            color = when {
+                focused -> Color(0xFF141433)
+                item.selected -> selectedColor
+                tvFrosted -> frosted.label
+                else -> Color.White
+            },
             fontSize = if (cinema) 15.sp else 13.sp,
             fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
@@ -170,7 +223,7 @@ private fun ProMenuCell(item: ProOption, modifier: Modifier = Modifier) {
             Icon(
                 if (cinema) Icons.Rounded.Check else Icons.Rounded.CheckCircle,
                 contentDescription = null,
-                tint = selectedColor,
+                tint = if (focused) Color(0xFF141433) else selectedColor,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -194,7 +247,13 @@ internal fun ProSwitchRow(
 ) {
     if (com.github.tvbox.osc.mobile.ui.theme.isModernUi()) {
         val palette = com.github.tvbox.osc.mobile.ui.modern.modernPalette()
-        Row(Modifier.fillMaxWidth().height(50.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().height(50.dp)
+                .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 3.dp)
+                .clickable { onChange(!checked) }
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(text = title, color = palette.label, fontSize = 16.sp, modifier = Modifier.weight(1f))
             com.github.tvbox.osc.mobile.ui.modern.ModernSwitch(checked = checked, onCheckedChange = onChange)
         }
@@ -203,7 +262,9 @@ internal fun ProSwitchRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 3.dp)
+            .clickable { onChange(!checked) }
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -236,13 +297,41 @@ internal fun ProSettingSlider(
     onReset: () -> Unit,
     onChange: (Float) -> Unit,
     onCommit: (Float) -> Unit = {},
+    autoFocus: Boolean = false,
+    /** 基准刻度位置（0~1），亮度 50% 用；null 不画。 */
+    baselineFraction: Float? = null,
+    /** TV 亮度小窗选中版：橙色粗轨 + 白钮橙圈；null 走原样式。 */
+    accentColor: Color? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
     val palette = com.github.tvbox.osc.mobile.ui.modern.modernPalette()
     val modernTrack = palette.fillStrong
     val modernAccent = palette.accent
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+    var sliderFocused by remember { mutableStateOf(false) }
+    val sliderRequester = remember { FocusRequester() }
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) { delay(160); runCatching { sliderRequester.requestFocus() } }
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(top = 6.dp)
+            .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp)
+            .onFocusChanged { sliderFocused = it.isFocused }
+            .onKeyEvent { event ->
+                // 遥控左右键调滑杆（特效密度这类条之前选不中/调不了）
+                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                val step = (range.endInclusive - range.start) / 20f
+                val next = when (event.key) {
+                    Key.DirectionLeft -> (value - step).coerceIn(range.start, range.endInclusive)
+                    Key.DirectionRight -> (value + step).coerceIn(range.start, range.endInclusive)
+                    else -> return@onKeyEvent false
+                }
+                onChange(next); onCommit(next); true
+            }
+            .focusRequester(sliderRequester)
+            .focusable()
+            .padding(horizontal = 4.dp),
+    ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (modern) {
                 // 现代：标题在左、当前值在右（次要色），「重置」是小胶囊
@@ -254,6 +343,7 @@ internal fun ProSettingSlider(
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier
+                        .tvFocusHighlight(RoundedCornerShape(999.dp), scaleAmount = 1f, outlineInset = 2.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(palette.accentSoft)
                         .clickable(onClick = onReset)
@@ -320,19 +410,52 @@ internal fun ProSettingSlider(
                 },
         ) {
             val centerY = size.height / 2f
+            if (accentColor != null) {
+                // 选中版亮度窗：橙色粗轨、白钮橙圈、深色基准刻度
+                val track = 12.dp.toPx()
+                val knob = if (sliderFocused) 13.dp.toPx() else 11.dp.toPx()
+                val x = (size.width * fraction).coerceIn(knob, size.width - knob)
+                drawLine(Color(0xFFE3EAF6), Offset(0f, centerY), Offset(size.width, centerY), track, StrokeCap.Round)
+                drawLine(accentColor, Offset(0f, centerY), Offset(x, centerY), track, StrokeCap.Round)
+                baselineFraction?.let { base ->
+                    val bx = size.width * base.coerceIn(0f, 1f)
+                    drawLine(
+                        Color(0xFF172033),
+                        Offset(bx, centerY - 13.dp.toPx()),
+                        Offset(bx, centerY + 13.dp.toPx()),
+                        2.5.dp.toPx(),
+                        StrokeCap.Round,
+                    )
+                }
+                drawCircle(Color.White, knob, Offset(x, centerY))
+                drawCircle(accentColor, knob, Offset(x, centerY), style = Stroke(width = 3.dp.toPx()))
+                return@Canvas
+            }
             if (modern) {
                 // iOS 滑条：4 的细轨 + 带投影的白色圆钮
                 val track = 4.dp.toPx()
-                val knob = 12.dp.toPx()
+                val knob = if (sliderFocused) 15.dp.toPx() else 12.dp.toPx()
                 val x = (size.width * fraction).coerceIn(knob, size.width - knob)
                 drawLine(modernTrack, Offset(0f, centerY), Offset(size.width, centerY), track, StrokeCap.Round)
                 drawLine(modernAccent, Offset(0f, centerY), Offset(x, centerY), track, StrokeCap.Round)
+                baselineFraction?.let { base ->
+                    val bx = size.width * base.coerceIn(0f, 1f)
+                    drawLine(
+                        palette.secondary.copy(alpha = 0.75f),
+                        Offset(bx, centerY - 9.dp.toPx()),
+                        Offset(bx, centerY + 9.dp.toPx()),
+                        2.dp.toPx(),
+                        StrokeCap.Round,
+                    )
+                }
                 drawCircle(Color.Black.copy(alpha = 0.14f), knob + 1.dp.toPx(), Offset(x, centerY + 1.5.dp.toPx()))
                 drawCircle(Color.White, knob, Offset(x, centerY))
+                // 浅色磨砂上白钮加一圈强调色描边，远看不丢
+                drawCircle(modernAccent.copy(alpha = 0.55f), knob, Offset(x, centerY), style = Stroke(width = 1.5.dp.toPx()))
                 return@Canvas
             }
             val track = 10.dp.toPx()
-            val radius = 6.dp.toPx()
+            val radius = if (sliderFocused) 10.dp.toPx() else 6.dp.toPx()
             drawLine(
                 color = scheme.inverseOnSurface,
                 start = Offset(0f, centerY),
@@ -347,6 +470,16 @@ internal fun ProSettingSlider(
                 strokeWidth = track,
                 cap = StrokeCap.Round,
             )
+            baselineFraction?.let { base ->
+                val bx = size.width * base.coerceIn(0f, 1f)
+                drawLine(
+                    scheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    Offset(bx, centerY - 11.dp.toPx()),
+                    Offset(bx, centerY + 11.dp.toPx()),
+                    2.dp.toPx(),
+                    StrokeCap.Round,
+                )
+            }
             drawCircle(
                 color = scheme.primary,
                 radius = radius,

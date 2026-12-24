@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -165,7 +166,7 @@ internal fun BoxScope.TmdbFrostedBackdrop(artwork: PortraitSheetArtwork, shape: 
         if (android.os.Build.VERSION.SDK_INT >= 31 && artwork.url.isNotEmpty()) {
             AsyncImage(
                 model = rememberPicModel(artwork.url, sizePx = 128), contentDescription = null,
-                contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().blur(30.dp),
+                contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().then(if (isTvUi()) Modifier else Modifier.blur(30.dp)), // 流畅版 TV 128px 小图拉大即柔，不实时模糊
             )
         }
     }

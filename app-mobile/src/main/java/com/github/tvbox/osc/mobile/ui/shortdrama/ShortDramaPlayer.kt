@@ -19,6 +19,16 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -83,6 +93,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import kotlinx.coroutines.withTimeoutOrNull
 import xyz.doikki.videoplayer.player.VideoView
 import java.util.Locale
@@ -132,6 +143,12 @@ fun ShortDramaPlayer(
     var longPressSpeed by remember { mutableFloatStateOf(Hawk.get<Number>("short_drama_long_press_speed", 2f).toFloat()) }
     var options by remember { mutableStateOf(loadDramaDanmakuOptions()) }
     var panel by remember { mutableStateOf("") }
+    // TV 根焦点：原播放页只有触摸手势、无键处理，进页原焦点销毁后遥控失效（与直播全屏同根因）
+    val rootFocus = remember { FocusRequester() }
+    var rootFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(active, feedMode, panel) {
+        if (active && !feedMode && panel.isEmpty()) { delay(120); runCatching { rootFocus.requestFocus() } }
+    }
     var infoTab by remember { mutableIntStateOf(0) }
     var refresh by remember { mutableIntStateOf(0) }
     var qualityGeneration by remember(detail) { mutableIntStateOf(0) }
@@ -552,7 +569,44 @@ fun ShortDramaPlayer(
             onOpenLink = onOpenLink,
         )
     } else
-    Box(Modifier.fillMaxSize().background(Color.Black).then(gestures)) {
+    Box(
+        Modifier.fillMaxSize().background(Color.Black)
+            .then(
+                if (!feedMode) {
+                    Modifier
+                        .focusRequester(rootFocus)
+                        .onFocusChanged { rootFocused = it.isFocused }
+                        .onPreviewKeyEvent { e ->
+                            if (e.type != KeyEventType.KeyDown || panel.isNotEmpty() || locked) false
+                            else when (e.key) {
+                                Key.DirectionUp, Key.ChannelUp -> {
+                                    if (currentIndex > 0) scope.launch { pager.animateScrollToPage(currentIndex - 1) }
+                                    controls = true; true
+                                }
+                                Key.DirectionDown, Key.ChannelDown -> {
+                                    if (currentIndex + 1 < episodes.size) scope.launch { pager.animateScrollToPage(currentIndex + 1) }
+                                    controls = true; true
+                                }
+                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter ->
+                                    if (rootFocused) { decoder?.toggle(); controls = true; true } else false
+                                Key.Menu -> { panel = "episodes"; true }
+                                Key.DirectionLeft -> {
+                                    decoder?.let { it.seek((it.position - 10_000).coerceAtLeast(0)) }; controls = true; true
+                                }
+                                Key.DirectionRight -> {
+                                    decoder?.let { it.seek((it.position + 10_000).coerceAtMost(it.duration.coerceAtLeast(0))) }; controls = true; true
+                                }
+                                Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> { decoder?.toggle(); controls = true; true }
+                                else -> false
+                            }
+                        }
+                        .focusable()
+                } else {
+                    Modifier
+                },
+            )
+            .then(gestures),
+    ) {
         if (feedMode) DramaVideoSurface(detail.item.pic, decoder, Modifier.fillMaxSize())
         else if (episodes.isNotEmpty()) VerticalPager(
             state = pager,
@@ -1007,7 +1061,7 @@ private fun DramaFeedLandscape(
         // ---------- 舞台 ----------
         Box(Modifier.weight(1f).fillMaxHeight().padding(start = railInset).clipToBounds().then(gestures)) {
             // 画面两侧的留白：Android 12+ 用封面模糊垫底，更低版本模糊无效，保持纯黑
-            if (detail.item.pic.isNotBlank() && android.os.Build.VERSION.SDK_INT >= 31) {
+            if (!isTvUi() && detail.item.pic.isNotBlank() && android.os.Build.VERSION.SDK_INT >= 31) { // 流畅版 TV：视频后不垫全屏 blur(48) 封面，纯黑舞台
                 AsyncImage(
                     model = rememberPicModel(detail.item.pic), contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().blur(48.dp).graphicsLayer { alpha = .5f },
@@ -1149,7 +1203,7 @@ private fun DramaEpisodeGrid(episodes: List<DramaEpisode>, current: Int, onSelec
                 val selected = range == visibleRange
                 val label = "${range * rangeSize + 1}-${minOf((range + 1) * rangeSize, episodes.size)}"
                 Text(label, Modifier.clip(CircleShape).background(if (selected) Color.White.copy(.16f) else Color.Transparent)
-                    .clickable { scope.launch { grid.animateScrollToItem(range * rangeSize) } }.padding(horizontal = 12.dp, vertical = 5.dp),
+                    .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { scope.launch { grid.animateScrollToItem(range * rangeSize) } }.padding(horizontal = 12.dp, vertical = 5.dp),
                     color = if (selected) Color.White else video.secondary, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
@@ -1159,7 +1213,7 @@ private fun DramaEpisodeGrid(episodes: List<DramaEpisode>, current: Int, onSelec
                 val selected = index == current
                 Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(if (selected) video.accentSoft else video.fill)
                     .border(1.dp, if (selected) video.accent else Color.Transparent, RoundedCornerShape(10.dp))
-                    .clickable { onSelect(index) }, contentAlignment = Alignment.Center) {
+                    .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { onSelect(index) }, contentAlignment = Alignment.Center) {
                     Text("${index + 1}", color = if (selected) video.accent else Color.White, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, fontSize = 15.sp)
                     if (selected) Icon(Icons.Rounded.GraphicEq, episode.name, Modifier.align(Alignment.BottomEnd).padding(4.dp).size(11.dp), tint = video.accent)
                 }
@@ -1175,7 +1229,7 @@ private fun DramaPanelList(title: String, rows: List<Pair<String, Boolean>>, onS
         Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
         rows.forEachIndexed { index, (name, selected) ->
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(if (selected) video.accentSoft else video.card)
-                .clickable { onSelect(index) }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { onSelect(index) }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(name, Modifier.weight(1f), color = if (selected) video.accent else Color.White, fontSize = 15.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (selected) Icon(Icons.Rounded.Check, "当前", Modifier.size(18.dp), tint = video.accent)

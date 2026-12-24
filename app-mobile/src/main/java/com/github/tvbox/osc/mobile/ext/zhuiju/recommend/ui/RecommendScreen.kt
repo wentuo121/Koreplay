@@ -54,7 +54,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.EntryDef
-import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.RecommendCatalog
 import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.RecommendItem
 import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfDef
 import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfStyle
@@ -91,7 +90,7 @@ fun RecommendScreen(
         setAppNavigationHidden(activeShelf != null)
     }
 
-    val openItem: (RecommendItem) -> Unit = { item ->
+    val openItem: (RecommendItem) -> Unit = remember(onOpenTmdbDetail, onOpenSearch) { { item ->
         val id = item.tmdbId
         if (id != null && id > 0) {
             onOpenTmdbDetail(id, item.isMovie)
@@ -114,7 +113,7 @@ fun RecommendScreen(
             )
             onOpenTmdbDetail(syntheticId, item.isMovie)
         }
-    }
+    } }
 
     PrismThemeScope {
         val c = Prism.colors
@@ -131,7 +130,7 @@ fun RecommendScreen(
         if (activeShelf != null) lastShelf = activeShelf
 
         SystemBarIconClaim(lightIcons = c.isDark)
-        val motionFactor = LocalThemeConfig.current.motion.factor
+        val motionFactor = if (com.github.tvbox.osc.mobile.ui.theme.isTvUi()) 0f else LocalThemeConfig.current.motion.factor // 流畅版 TV 关覆盖层淡入淡出
 
         val activeHero = vm.bannerItems.getOrNull(vm.bannerIndex)
         val atmosphere = rememberPrismAtmosphere(activeHero?.heroArtUrl())
@@ -301,7 +300,7 @@ fun RecommendScreen(
             }
 
             // 二级页作为独立覆盖层渲染，返回时零重建一级页，丝滑淡出回到原滚动位置
-            BackHandler(enabled = activeShelf != null) { activeShelf = null }
+            BackHandler(enabled = com.github.tvbox.osc.mobile.ui.LocalPageVisible.current && activeShelf != null) { activeShelf = null }
             AnimatedVisibility(
                 visible = activeShelf != null,
                 enter = if (motionFactor > 0f) fadeIn(tween((180f * motionFactor).toInt().coerceAtLeast(1))) else EnterTransition.None,

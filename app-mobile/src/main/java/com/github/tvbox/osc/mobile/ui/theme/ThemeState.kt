@@ -50,6 +50,12 @@ enum class UiStyle(val label: String) {
     MODERN("现代"),
 }
 
+/** TV 首页布局：现行海报墙 / 奇异果大横幅+海报行（不自动轮播） */
+enum class HomeLayoutStyle(val label: String, val desc: String) {
+    POSTER_WALL("现行海报墙", "分类行 + 海报墙，现行版式"),
+    QIYIGUO_BANNER("奇异果大横幅", "大横幅 + 右侧推荐 + 海报行，不自动轮播"),
+}
+
 /** 主题与外观的全部设置 */
 data class ThemeConfig(
     val uiStyle: UiStyle = UiStyle.CLASSIC,
@@ -76,6 +82,10 @@ data class ThemeConfig(
     val brandColors: Boolean = true,
     /** 最近用过的自定义颜色，新的在前 */
     val customColors: List<Int> = emptyList(),
+    /** 流畅版四套实心深色主题（TV 用；旧主题不生效） */
+    val fluentTheme: FluentTheme = FluentTheme.DEEP_SEA,
+    /** TV 首页布局选项，默认现行海报墙 */
+    val homeLayout: HomeLayoutStyle = HomeLayoutStyle.POSTER_WALL,
 ) {
     companion object {
         val DETAIL_TITLE_SIZE_RANGE = 12..36
@@ -92,7 +102,7 @@ object ThemeState {
     private const val ACCENT_MIGRATION_KEY = "themeAccentMigratedCobalt"
     const val MAX_CUSTOM_COLORS = 8
 
-    private val _config = MutableStateFlow(load())
+    private val _config = MutableStateFlow(load().also { FluentColors.apply(it.fluentTheme) })
     val config: StateFlow<ThemeConfig> = _config.asStateFlow()
     private var persistedCode: String = ThemeCodec.encode(_config.value)
 
@@ -105,8 +115,15 @@ object ThemeState {
 
     fun update(transform: (ThemeConfig) -> ThemeConfig) {
         _config.value = normalizeTheme(transform(_config.value))
+        FluentColors.apply(_config.value.fluentTheme)
         persistCurrent()
     }
+
+    /** 流畅版主题切换：即时生效全应用，Hawk 持久化重启保留 */
+    fun setFluentTheme(theme: FluentTheme) = update { it.copy(fluentTheme = theme) }
+
+    /** TV 首页布局切换：即时生效，Hawk 持久化重启保留 */
+    fun setHomeLayout(layout: HomeLayoutStyle) = update { it.copy(homeLayout = layout) }
 
     fun updateNavigation(transform: (NavigationConfig) -> NavigationConfig) =
         update { it.copy(navigation = transform(it.navigation)) }
@@ -235,6 +252,8 @@ internal object ThemeCodec {
         add("navigationPresets", NavigationCodec.encodePresets(c.navigationPresets))
         addProperty("brandColors", c.brandColors)
         add("customColors", JsonArray().apply { c.customColors.forEach { add(it.toHexColor()) } })
+        addProperty("fluentTheme", c.fluentTheme.name)
+        addProperty("homeLayout", c.homeLayout.name)
     }.toString()
 
     /** 必须是带 accent 的 JSON 对象，否则视为无效（防止误粘贴任意文本） */
@@ -272,6 +291,8 @@ internal object ThemeCodec {
                 ?.mapNotNull { e -> e.takeIf { it.isJsonPrimitive }?.asString?.let(::parseHexColor) }
                 ?.distinct()?.take(ThemeState.MAX_CUSTOM_COLORS)
                 .orEmpty(),
+            fluentTheme = o.enumOf("fluentTheme", d.fluentTheme),
+            homeLayout = o.enumOf("homeLayout", d.homeLayout),
         ))
     }.getOrNull()
 

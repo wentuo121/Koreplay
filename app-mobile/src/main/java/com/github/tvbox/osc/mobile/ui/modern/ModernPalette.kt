@@ -8,7 +8,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.ui.theme.FluentColors
 import com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 
 /**
  * 「现代」界面的取色：全部从当前 MaterialTheme 推导，所以深浅模式、OLED、背景染色、
@@ -46,16 +48,17 @@ fun modernPalette(): ModernPalette {
     val scheme = MaterialTheme.colorScheme
     val tones = LocalAccentTones.current
     val glass = scheme.surface.alpha < 0.5f
-    val dark = if (glass) scheme.onSurface.luminance() > 0.5f else scheme.background.luminance() < 0.4f
-    val accent = if (dark) tones.dark else tones.light
-    val onAccent = if (dark) tones.onDark else tones.onLight
+    val tv = isTvUi()
+    val dark = tv || if (glass) scheme.onSurface.luminance() > 0.5f else scheme.background.luminance() < 0.4f
+    val accent = if (glass && dark) Color.White else if (dark) tones.dark else tones.light
+    val onAccent = if (glass && dark) Color(0xFF141433) else if (dark) tones.onDark else tones.onLight
     val base = if (dark) Color.White else Color.Black
     return ModernPalette(
         glass = glass,
         dark = dark,
         canvas = if (glass) Color.Transparent else scheme.background,
         card = when {
-            glass && dark -> Color.Black.copy(alpha = 0.32f)
+            glass && dark -> Color.White.copy(alpha = 0.13f)
             glass -> Color.White.copy(alpha = 0.55f)
             else -> scheme.surface
         },
@@ -65,9 +68,9 @@ fun modernPalette(): ModernPalette {
         },
         fillStrong = base.copy(alpha = if (dark) 0.20f else 0.10f),
         separator = base.copy(alpha = if (dark) 0.14f else 0.09f),
-        label = scheme.onSurface,
-        secondary = scheme.onSurface.copy(alpha = 0.62f),
-        tertiary = scheme.onSurface.copy(alpha = 0.38f),
+        label = if (tv) FluentColors.Text else scheme.onSurface,
+        secondary = if (tv) FluentColors.TextSub else scheme.onSurface.copy(alpha = 0.62f),
+        tertiary = if (tv) FluentColors.TextSub.copy(alpha = 0.72f) else scheme.onSurface.copy(alpha = 0.38f),
         accent = accent,
         onAccent = onAccent,
         accentSoft = accent.copy(alpha = if (dark) 0.22f else 0.12f),

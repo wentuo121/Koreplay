@@ -101,6 +101,8 @@ class HomeViewModel : ViewModel() {
     private var sourcesReady = false
     /** 当前屏幕上铺的是哪个快照（接口|站源），loadHome 据此决定接着用还是重置 */
     private var shownSnapshot: String? = null
+    /** 长按刷新接口：已有内容留在屏上只转「正在刷新」，不切 Loading 卸掉分类行/焦点 */
+    private var keepContentOnReload = false
     private var snapshotSaveJob: Job? = null
     private var staleNoticeShown = false
 
@@ -140,13 +142,20 @@ class HomeViewModel : ViewModel() {
     fun load(activity: Activity, force: Boolean = false) {
         _configurationReady.value = false
         localConfigRefreshMessage = null
+        // 已有分类在屏上时强制刷新只置 refreshing：整页切 Loading 会卸掉分类行、
+        // 焦点无着落，「正在刷新」提示也永远显示不出来（长按刷新像没生效）
+        keepContentOnReload = force && _state.value.phase == LoadPhase.Ready && _state.value.classes.isNotEmpty()
         startHomeLoad load@{
             // 已经铺着快照就别切回加载态，不然会闪一下骨架屏
             val snapshotOnScreen = !force && shownSnapshot != null && _state.value.phase == LoadPhase.Ready
-            if (!snapshotOnScreen) _state.update { it.copy(phase = LoadPhase.Loading, message = "") }
+            if (keepContentOnReload) {
+                _state.update { it.copy(refreshing = true, message = "") }
+            } else if (!snapshotOnScreen) {
+                _state.update { it.copy(phase = LoadPhase.Loading, message = "") }
+            }
 
             if (Hawk.get(HawkConfig.API_URL, "").isBlank()) {
-                _state.update { it.copy(phase = LoadPhase.NeedApi, sites = emptyList(), canManageSites = false) }
+                _state.update { it.copy(phase = LoadPhase.NeedApi, sites = emptyList(), canManageSites = false, refreshing = false) }
                 _configurationReady.value = true
                 return@load
             }
@@ -160,7 +169,7 @@ class HomeViewModel : ViewModel() {
                     if (!keepSnapshot(Hawk.get(HawkConfig.API_URL, ""))) {
                         shownSnapshot = null
                         _state.update {
-                            it.copy(phase = LoadPhase.Error, message = initError ?: "接口加载失败，检查地址或网络", fromSnapshot = false)
+                            it.copy(phase = LoadPhase.Error, message = initError ?: "接口加载失败，检查地址或网络", fromSnapshot = false, refreshing = false)
                         }
                     }
                     localConfigRefreshMessage?.let { _actionMessage.value = it }
@@ -171,6 +180,7 @@ class HomeViewModel : ViewModel() {
                 LiveConfigStore.syncFromApiConfig()
             }
             loadHome()
+            keepContentOnReload = false
             localConfigRefreshMessage?.let { _actionMessage.value = it }
         }
     }
@@ -551,11 +561,11 @@ class HomeViewModel : ViewModel() {
             sourcesReady = false
             if (keepSnapshot(requestApiUrl)) return
             shownSnapshot = null
-            _state.update { it.copy(phase = LoadPhase.Error, message = "没有可用的首页源", sites = sites, canManageSites = manageable) }
+            _state.update { it.copy(phase = LoadPhase.Error, message = "没有可用的首页源", sites = sites, canManageSites = manageable, refreshing = false) }
             return
         }
 
-        var fromSnapshot = shownSnapshot == snapshotIdOf(requestApiUrl, bean.key) &&
+        var fromSnapshot = (shownSnapshot == snapshotIdOf(requestApiUrl, bean.key) || keepContentOnReload) &&
             _state.value.phase == LoadPhase.Ready && _state.value.sourceKey == bean.key
         if (fromSnapshot) {
             // 冷启动先铺的正好是这个站源：接着用；快照期间点进的文件夹不保留
@@ -589,7 +599,7 @@ class HomeViewModel : ViewModel() {
                 keepSnapshot(requestApiUrl)
                 return
             }
-            _state.update { it.copy(phase = LoadPhase.Error, message = "首页接口没有返回数据") }
+            _state.update { it.copy(phase = LoadPhase.Error, message = "首页接口没有返回数据", refreshing = false) }
             return
         }
 
@@ -608,7 +618,7 @@ class HomeViewModel : ViewModel() {
             _state.update {
                 it.copy(
                     phase = LoadPhase.Empty, message = "这个源没有返回分类", listPhase = LoadPhase.Empty,
-                    classes = emptyList(), items = emptyList(), recommend = emptyList(),
+                    classes = emptyList(), items = emptyList(), recommend = emptyList(), refreshing = false,
                 )
             }
             return
@@ -620,7 +630,7 @@ class HomeViewModel : ViewModel() {
         categoryCache.clear()
         val recommendItems = recommend.map(::toVodItem)
         val snapshotTypeId = _state.value.selectedTypeId
-        val keepOnScreen = fromSnapshot && folderId == null &&
+        val keepOnScreen = fromSnapshot && !keepContentOnReload && folderId == null &&
             classes.any { it.id == snapshotTypeId } &&
             System.currentTimeMillis() - shownSnapshotSavedAt in 0 until KeepSnapshotMs
         if (keepOnScreen) {
@@ -837,7 +847,9 @@ class HomeViewModel : ViewModel() {
     /** 联网失败只结束启动等待，已经恢复的当前接口快照继续可见。 */
     private fun keepSnapshot(apiUrl: String): Boolean {
         val current = _state.value
-        if (current.phase != LoadPhase.Ready || shownSnapshot != snapshotIdOf(apiUrl, current.sourceKey)) return false
+        if (current.phase != LoadPhase.Ready ||
+            (shownSnapshot != snapshotIdOf(apiUrl, current.sourceKey) && !keepContentOnReload)
+        ) return false
         _state.update { it.copy(fromSnapshot = false, refreshing = false, loadingMore = false) }
         if (!staleNoticeShown && localConfigRefreshMessage == null) {
             staleNoticeShown = true
@@ -1607,7 +1619,7 @@ class HomeViewModel : ViewModel() {
 
     private companion object {
         /** 分类请求的最长等待：源不回包时放掉互斥锁，别把后面所有分类一起卡住 */
-        const val RequestTimeoutMs = 30_000L
+        const val RequestTimeoutMs = 12_000L
 
         /** 一天内的快照冷启动后原样保留；再旧的接口就绪后照常换成最新 */
         const val KeepSnapshotMs = 24L * 60 * 60 * 1000

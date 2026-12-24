@@ -665,7 +665,7 @@ internal fun DanmakuSearchSheet(
                     .weight(1f)
                     .height(34.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(scheme.surfaceContainerHighest.copy(alpha = 0.55f))
+                    .background(Color.White.copy(alpha = 0.13f))
                     .border(1.dp, scheme.outlineVariant.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1580,7 +1580,7 @@ private fun EpisodeButtonFlow(
                         .clip(RoundedCornerShape(6.dp))
                         .background(
                             if (isSelected) scheme.primary.copy(alpha = 0.15f)
-                            else scheme.surfaceContainerHighest.copy(alpha = 0.6f),
+                            else Color.White.copy(alpha = 0.13f),
                         )
                         .border(
                             width = if (isSelected) 1.5.dp else 0.5.dp,

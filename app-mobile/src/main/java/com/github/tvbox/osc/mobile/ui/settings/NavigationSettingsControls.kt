@@ -12,6 +12,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -103,6 +108,16 @@ internal fun NavRange(
             onValueChangeFinished = { ThemeState.persistNavigation() },
             valueRange = range,
             modifier = Modifier.semantics { contentDescription = title }
+                .onPreviewKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown) false else {
+                        val step = (range.endInclusive - range.start) / 20f
+                        when (e.key) {
+                            Key.DirectionLeft -> { onChange((value - step).coerceIn(range)); ThemeState.persistNavigation(); true }
+                            Key.DirectionRight -> { onChange((value + step).coerceIn(range)); ThemeState.persistNavigation(); true }
+                            else -> false
+                        }
+                    }
+                }
                 .testTag(when (title) {
                     "折射强度" -> "navGlass-refraction"
                     "通透度" -> "navGlass-transmission"

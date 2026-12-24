@@ -23,9 +23,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.SmartDisplay
@@ -50,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -71,6 +74,7 @@ import xyz.doikki.videoplayer.player.VideoView
 enum class PlayerSheet {
     None,
     Speed,
+    Brightness,
     Audio,
     VideoTrack,
     Subtitle,
@@ -92,6 +96,7 @@ enum class PlayerSheet {
 internal fun PlayerSheet.isPagePanel(): Boolean = when (this) {
     PlayerSheet.None,
     PlayerSheet.Speed,
+    PlayerSheet.Brightness,
     PlayerSheet.Scale,
     PlayerSheet.Audio,
     PlayerSheet.VideoTrack,
@@ -167,6 +172,79 @@ internal fun PlayerSheets(
                 )
             },
         )
+
+        PlayerSheet.Brightness -> {
+            // 亮度滑杆，遥控左右键可调（ProSettingSlider 已接焦点/按键）。
+            // 非持有者：关面板不还原，TV 走遮罩压暗、手机走窗口亮度
+            val brightness = rememberPlayerBrightness(owning = false)
+            var level by remember { mutableStateOf(brightness.gestureStart) }
+            val tvFrosted = panelTvFocusEnabled()
+            val frosted = rememberTvFrostedPalette()
+            val shape = RoundedCornerShape(if (tvFrosted) 26.dp else 18.dp)
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomEnd) {
+                Column(
+                    Modifier.padding(end = 48.dp, bottom = 104.dp).width(340.dp)
+                        .then(
+                            if (tvFrosted) {
+                                Modifier.tvFrostedGlass(shape, frosted)
+                            } else {
+                                Modifier.clip(shape)
+                                    .background(Color(0xF21C1C1E))
+                                    .border(0.5.dp, Color(0x26FFFFFF), shape)
+                            },
+                        )
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    TvFrostedTheme(frosted, enabled = tvFrosted) {
+                        if (tvFrosted) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    Modifier.size(30.dp).clip(CircleShape)
+                                        .background(Brush.linearGradient(listOf(Color(0xFFFFB020), Color(0xFFFF7A59)))),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Brightness6, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("亮度", color = frosted.label, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                    Text("50% 是原画面基准", color = frosted.secondary, fontSize = 12.sp)
+                                }
+                                Text(
+                                    "${(level * 100).toInt()}%",
+                                    color = Color(0xFF141433),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                                        .background(Color.White)
+                                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                        }
+                        ProSettingSlider(
+                            label = if (tvFrosted) "左右键调节" else "亮度",
+                            value = level,
+                            range = 0.02f..1f,
+                            valueLabel = if (tvFrosted) "" else "${(level * 100).toInt()}%",
+                            onReset = { level = brightness.defaultLevel; brightness.set(brightness.defaultLevel) },
+                            onChange = { level = it; brightness.set(it) },
+                            onCommit = { level = it; brightness.set(it) },
+                            autoFocus = true,
+                            baselineFraction = (0.5f - 0.02f) / 0.98f,
+                            accentColor = if (tvFrosted) Color(0xFFFF7A1A) else null,
+                        )
+                        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                            Text("暗", color = if (tvFrosted) frosted.tertiary else Color(0x99FFFFFF), fontSize = 11.sp)
+                            Spacer(Modifier.weight(1f))
+                            Text("50% 基准", color = if (tvFrosted) frosted.label else Color(0x99FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.weight(1f))
+                            Text("亮", color = if (tvFrosted) frosted.tertiary else Color(0x99FFFFFF), fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
 
         PlayerSheet.Audio -> TrackPopover(
             tracks = session.tracks(TrackKind.Audio),

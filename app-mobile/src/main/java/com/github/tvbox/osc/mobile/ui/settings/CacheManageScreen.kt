@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -196,9 +197,9 @@ fun CacheManageScreen(onBack: () -> Unit, onSpiderCleared: () -> Unit) {
 
     val layout = windowLayout()
     // 横屏且够宽（平板横放、折叠屏展开、手机横放）或者本身就很宽（大平板竖放）时走左右分栏
-    val wide = layout.widthDp >= 720 && (layout.landscape || layout.widthDp >= 840)
+    val wide = !LocalSettingsEmbedded.current && layout.widthDp >= 720 && (layout.landscape || layout.widthDp >= 840)
 
-    Column(Modifier.fillMaxSize().horizontalSafePadding()) {
+    Column(Modifier.fillMaxSize().then(if (LocalSettingsEmbedded.current) Modifier else Modifier.horizontalSafePadding())) {
         Box(Modifier.readableWidth(if (wide) WideMaxWidth else 4000.dp)) {
             SettingsTopBar(
                 title = "存储与缓存",
@@ -1328,12 +1329,12 @@ private fun CategoryRow(
 /** 扫描中的呼吸灰块 */
 @Composable
 private fun PulseBox(modifier: Modifier, radius: Dp = 4.dp) {
-    val pulse by rememberInfiniteTransition(label = "skeleton").animateFloat(
+    val pulse = if (isTvUi()) 0.08f else rememberInfiniteTransition(label = "skeleton").animateFloat( // 流畅版 TV 骨架静态
         initialValue = 0.05f,
         targetValue = 0.11f,
         animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
         label = "skeletonAlpha",
-    )
+    ).value
     Box(modifier.clip(RoundedCornerShape(radius)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = pulse)))
 }
 

@@ -12,8 +12,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.background
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,24 +31,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperSurface
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,14 +53,16 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -74,6 +77,7 @@ import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
 import com.github.tvbox.osc.mobile.ui.component.StateHint
 import com.github.tvbox.osc.mobile.ui.theme.isModernUi
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import kotlin.math.abs
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -116,18 +120,23 @@ fun HomeScreen(
 ) {
     // 自定义 .rfwtxt 主题优先：按 DIY 里的规则（接口/站源/分类/横竖屏/设备/深浅色/时段）选出生效主题；
     // 首次加载中也交给主题：喂一份占位数据，画成主题自己版式的骨架（见 RfwSkeleton）；出错、没配接口、主题解析失败仍走原生首页
+    // 流畅版 TV 固定原生海报墙、永不渲染 RFW 主题：连 resolve/compile 都不做。
+    // 原写法进首页先在主线程同步读 18 套内置主题文件+用户/外置目录+Hawk 规则再编译命中主题，
+    // 且每 30s 分钟跳变整页重组一次，全是白干的进页卡顿。
+    val tvHome = isTvUi()
     val rfwContext = androidx.compose.ui.platform.LocalContext.current
     val rfwRevision by com.github.tvbox.osc.mobile.ui.home.rfw.RfwThemeStore.revision.collectAsState()
     val rfwLayout = windowLayout()
     val rfwDark = androidx.compose.material3.MaterialTheme.colorScheme.surface.luminance() < 0.5f
     var rfwMinute by remember { mutableStateOf(com.github.tvbox.osc.mobile.ui.home.rfw.RfwContext.nowMinute()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(tvHome) {
+        if (tvHome) return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay(30_000)
             rfwMinute = com.github.tvbox.osc.mobile.ui.home.rfw.RfwContext.nowMinute()
         }
     }
-    val rfwEnv = com.github.tvbox.osc.mobile.ui.home.rfw.RfwContext(
+    val rfwEnv = if (tvHome) null else com.github.tvbox.osc.mobile.ui.home.rfw.RfwContext(
         apiUrl = com.github.tvbox.osc.mobile.ui.home.rfw.RfwThemeStore.currentApiUrl(),
         siteKey = state.sourceKey,
         categoryName = state.classes.firstOrNull { it.id == state.selectedTypeId }?.name,
@@ -138,15 +147,18 @@ fun HomeScreen(
         minuteOfDay = rfwMinute,
     )
     val rfwResolved = remember(rfwRevision, rfwEnv) {
-        com.github.tvbox.osc.mobile.ui.home.rfw.RfwThemeStore.resolve(rfwContext, rfwEnv)?.let { (rule, theme) ->
-            com.github.tvbox.osc.mobile.ui.home.rfw.RfwThemeStore.compile(theme)?.let { rule to it }
+        rfwEnv?.let { env ->
+            com.github.tvbox.osc.mobile.ui.home.rfw.RfwThemeStore.resolve(rfwContext, env)?.let { (rule, theme) ->
+                com.github.tvbox.osc.mobile.ui.home.rfw.RfwThemeStore.compile(theme)?.let { rule to it }
+            }
         }
     }
     if (state.phase == LoadPhase.Ready) {
         androidx.compose.runtime.SideEffect { com.github.tvbox.osc.mobile.ui.home.rfw.RfwThemeStore.latestHomeState = state }
     }
     val rfwCompiled = rfwResolved?.second
-    if (rfwCompiled != null && (state.phase == LoadPhase.Ready || state.phase == LoadPhase.Loading)) {
+    // TV 上跳过 RFW 自定义主题：首页 DIY 主题是手机版式，会盖掉方案C的 TV 首页（顶部导航行+分类行+海报墙）
+    if (!isTvUi() && rfwCompiled != null && (state.phase == LoadPhase.Ready || state.phase == LoadPhase.Loading)) {
         val booting = state.phase == LoadPhase.Loading
         val themeState = if (booting) {
             remember(state.sourceKey, state.sourceName, state.apiLogo, state.classes, state.displayStyle, state.sites) {
@@ -235,7 +247,9 @@ fun HomeScreen(
         }
         return
     }
-    if (isModernUi()) {
+    // TV 走方案C骨架（顶部导航+分类行+海报墙），现代首页只留给手机
+    val tvUi = isTvUi()
+    if (isModernUi() && !tvUi) {
         com.github.tvbox.osc.mobile.ui.modern.ModernHomeScreen(
             state = state,
             onRetry = onRetry,
@@ -269,8 +283,9 @@ fun HomeScreen(
     var showTopBar by remember { mutableStateOf(true) }
     val statusTop = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
     // 顶栏整块高度：展开是状态栏 + 56dp，收起只剩状态栏高度，和页签栏之间不留缝
+    // TV 顶部已有导航行，接口/站源/推送并入分类行（见 CategoryBar），不再单占一行
     val topAreaHeight by animateDpAsState(
-        targetValue = if (showTopBar) statusTop + TopBarHeight else statusTop,
+        targetValue = if (tvUi) 0.dp else if (showTopBar) statusTop + TopBarHeight else statusTop,
         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "topArea",
     )
@@ -288,7 +303,7 @@ fun HomeScreen(
                 .height(topAreaHeight)
                 .clipToBounds(),
         ) {
-            Box(Modifier.align(Alignment.BottomCenter)) {
+            if (!tvUi) Box(Modifier.align(Alignment.BottomCenter)) {
                 HomeTopBar(
                     sourceName = state.sourceName,
                     logoUrl = state.apiLogo,
@@ -331,6 +346,11 @@ fun HomeScreen(
             LoadPhase.Empty, LoadPhase.Ready -> HomeBody(
                 state = state,
                 modifier = bodyModifier,
+                tvUi = tvUi,
+                onOpenApi = onOpenApi,
+                onRefreshApi = onRefreshApi,
+                onOpenSites = { showSites = true },
+                onPush = onPush,
                 onSelectCategory = onSelectCategory,
                 onSelectFilter = onSelectFilter,
                 onToggleFilters = onToggleFilters,
@@ -388,6 +408,11 @@ fun HomeScreen(
 private fun HomeBody(
     state: HomeUiState,
     modifier: Modifier,
+    tvUi: Boolean,
+    onOpenApi: () -> Unit,
+    onRefreshApi: () -> Unit,
+    onOpenSites: () -> Unit,
+    onPush: () -> Unit,
     onSelectCategory: (String) -> Unit,
     onSelectFilter: (String, String) -> Unit,
     onToggleFilters: () -> Unit,
@@ -402,8 +427,39 @@ private fun HomeBody(
     onItemLongPress: (VodItem) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    // 焦点交接链（原生海报墙 <-> Compose 分类行）：海报首行上键经回调落当前分类 chip，
+    // 分类行下键经句柄交回海报墙落原列海报；分类上键/导航下键走 Compose 几何搜索
+    val categoryFocusRequester = remember { FocusRequester() }
+    val categoryFocusHandle = remember { CategoryFocusHandle() }
+    val posterFocusHandle = remember { FluentGridFocusHandle() }
+    // 保活后首页不销毁：从详情/别的 tab 回来时，原靠重组触发的焦点恢复不会再跑，
+    // 改按可见性恢复——离开时在分类行就回分类行，否则回原海报；历史/收藏返回的
+    // 导航待恢复焦点优先，不抢。
+    val homeVisible = com.github.tvbox.osc.mobile.ui.LocalPageVisible.current
+    var homeHasFocus by remember { mutableStateOf(false) }
+    var homeWasVisible by remember { mutableStateOf(homeVisible) }
+    LaunchedEffect(homeVisible) {
+        val returning = homeVisible && !homeWasVisible
+        homeWasVisible = homeVisible
+        if (!returning || !tvUi) return@LaunchedEffect
+        kotlinx.coroutines.delay(90)
+        if (homeHasFocus) return@LaunchedEffect
+        if (com.github.tvbox.osc.mobile.ui.navigation.hasPendingTvNavFocus()) return@LaunchedEffect
+        if (TvFocusRestore.pendingKey != null) {
+            TvFocusRestore.pendingKey = null
+            categoryFocusHandle.requestFocus()
+        } else {
+            posterFocusHandle.requestFocus()
+        }
+    }
 
-    Column(modifier.padding(horizontal = ContentPadding)) {
+    // TV 左右安全边距 32dp（overscan 余量，左右对称）：分类行与海报墙同宽同边，
+    // 海报墙内再加 8dp padding + 4dp 卡内缩，首/末列卡边离屏边 44dp，不贴边被裁
+    Column(
+        modifier
+            .onFocusChanged { homeHasFocus = it.hasFocus }
+            .padding(horizontal = if (tvUi) 32.dp else ContentPadding),
+    ) {
         CategoryBar(
             classes = state.classes,
             selectedTypeId = state.selectedTypeId,
@@ -412,10 +468,21 @@ private fun HomeBody(
             hasFilters = state.filters.isNotEmpty(),
             canGoBack = state.canGoBack,
             onSelect = onSelectCategory,
+            onRefreshCategory = onRefreshApi, // 长按分类=刷新整个接口（Koh 澄清），非只刷当前分类
             onBack = onFolderBack,
             onCycleStyle = onCycleStyle,
             onToggleFilters = onToggleFilters,
             onOpenPicker = onOpenCategories,
+            // TV 没有单独顶栏：接口/站源/推送并到分类行左侧与右侧
+            tvSourceName = if (tvUi) state.sourceName else null,
+            tvLogoUrl = state.apiLogo,
+            onTvLogoClick = onOpenApi,
+            onTvLogoLongClick = onRefreshApi,
+            onTvTitleClick = onOpenSites,
+            onTvPush = if (tvUi) onPush else null,
+            selectedFocusRequester = if (tvUi) categoryFocusRequester else null,
+            focusHandle = if (tvUi) categoryFocusHandle else null,
+            onExitDown = { posterFocusHandle.requestFocus() },
         )
         if (state.showFilters && state.filters.isNotEmpty()) {
             FilterBar(
@@ -427,17 +494,14 @@ private fun HomeBody(
         Box(
             Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+                // TV 海报墙视口硬边界：只占分类行以下区域，绝不外溢盖导航行/分类行；
+                // 焦点描边在卡内 + 墙内 padding 已留足，clip 不会裁到焦点框
+                .then(if (tvUi) Modifier.clipToBounds() else Modifier),
         ) {
             // 指示器至少转一会儿，结束后列表按行淡入：数据没变也看得出刷新过
             val refreshFeedback = rememberRefreshFeedback(state.refreshing)
-            PullToRefreshBox(
-                isRefreshing = state.refreshing || refreshFeedback.holding,
-                onRefresh = onRefresh,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .swipeToSwitchCategory(state.classes, state.selectedTypeId, onSelectCategory),
-            ) {
+            val listContent: @Composable () -> Unit = {
                 androidx.compose.runtime.CompositionLocalProvider(LocalRefreshPulse provides refreshFeedback.pulse) {
                 when {
                     state.listPhase == LoadPhase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -450,23 +514,73 @@ private fun HomeBody(
                                 text = state.listMessage.ifBlank { "加载失败" },
                                 color = scheme.onSurface,
                             )
-                            TextButton(onClick = onRefresh) { Text("重试", color = scheme.primary) }
+                            HomeRetryButton(onRefresh)
                         }
                     }
 
                     state.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("暂无数据", color = scheme.onSurface)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(if (tvUi) "暂无数据，长按上方分类刷新接口" else "暂无数据", color = scheme.onSurface)
+                            Spacer(Modifier.height(10.dp))
+                            HomeRetryButton(onRefresh)
+                        }
                     }
 
-                    else -> HomeItemList(
-                        state = state,
-                        onLoadMore = onLoadMore,
-                        onItemTap = onOpenDetail,
-                        onItemLongPress = onItemLongPress,
-                        onScroll = onScroll,
-                    )
+                    else -> {
+                        // TV 首页布局选项：现行海报墙 / 奇异果大横幅（设置·主题与外观切换）
+                        val homeLayout by com.github.tvbox.osc.mobile.ui.theme.ThemeState.config.collectAsState()
+                        if (tvUi && homeLayout.homeLayout == com.github.tvbox.osc.mobile.ui.theme.HomeLayoutStyle.QIYIGUO_BANNER) {
+                            QiyiguoHome(
+                                items = state.items,
+                                sectionTitle = state.classes.firstOrNull { it.id == state.selectedTypeId }?.name ?: "热播推荐",
+                                loadingMore = state.loadingMore,
+                                onLoadMore = onLoadMore,
+                                onItemTap = onOpenDetail,
+                                onItemLongPress = onItemLongPress,
+                                onExitUp = { categoryFocusHandle.requestFocus() },
+                                focusHandle = posterFocusHandle,
+                            )
+                        } else {
+                            HomeItemList(
+                                state = state,
+                                onLoadMore = onLoadMore,
+                                onItemTap = onOpenDetail,
+                                onItemLongPress = onItemLongPress,
+                                onScroll = onScroll,
+                                onPosterExitUp = { categoryFocusHandle.requestFocus() },
+                                posterFocusHandle = posterFocusHandle,
+                            )
+                        }
+                    }
                 }
                 }
+            }
+            if (tvUi) {
+                // TV 无触摸下拉刷新：不走 PullToRefreshBox 的嵌套滚动/位移层，
+                // 原生海报墙直接占满分类行以下区域，位置与高度不被刷新层带偏
+                Box(Modifier.fillMaxSize()) {
+                    listContent()
+                    if (state.refreshing || refreshFeedback.holding) {
+                        Row(
+                            Modifier.align(Alignment.TopCenter).padding(top = 10.dp)
+                                .clip(RoundedCornerShape(999.dp)).background(Color(0xCC171C24))
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("正在刷新…", color = Color.White, fontSize = 13.sp)
+                        }
+                    }
+                }
+            } else {
+                PullToRefreshBox(
+                    isRefreshing = state.refreshing || refreshFeedback.holding,
+                    onRefresh = onRefresh,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .swipeToSwitchCategory(state.classes, state.selectedTypeId, onSelectCategory),
+                ) { listContent() }
             }
         }
     }
@@ -480,6 +594,8 @@ internal fun HomeItemList(
     onItemTap: (VodItem) -> Unit,
     onItemLongPress: (VodItem) -> Unit,
     onScroll: (Boolean, Int) -> Unit,
+    onPosterExitUp: () -> Boolean = { false },
+    posterFocusHandle: FluentGridFocusHandle? = null,
 ) {
     // 站源在接口里声明了 style（rect/oval/list）时按它排版；用户手动切过就听用户的
     val forced = state.sourceStyle.takeIf { !state.manualStyle }
@@ -493,7 +609,9 @@ internal fun HomeItemList(
     val oval = state.sourceStyle?.type.equals("oval", true)
     key(state.selectedTypeId, effectiveStyle, posterRatio, oval) {
         // 所有样式都走网格（列表样式在宽屏上并排多列），滚动位置统一读网格
-        val gridState = rememberLazyGridState()
+        // saveable：进详情再返回时海报墙停在离开的位置，焦点才还得到原海报上；
+        // 外层 key 含分类/样式，切分类照常回顶部
+        val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
         com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop(gridState)
         LaunchedEffect(gridState) {
             var last = -1
@@ -514,6 +632,8 @@ internal fun HomeItemList(
             gridState = gridState,
             onItemTap = onItemTap,
             onItemLongPress = onItemLongPress,
+            onPosterExitUp = onPosterExitUp,
+            posterFocusHandle = posterFocusHandle,
         )
     }
 }
@@ -528,6 +648,8 @@ private fun ContentByStyle(
     gridState: LazyGridState,
     onItemTap: (VodItem) -> Unit,
     onItemLongPress: (VodItem) -> Unit,
+    onPosterExitUp: () -> Boolean = { false },
+    posterFocusHandle: FluentGridFocusHandle? = null,
 ) {
     when (style) {
         ListDisplayStyle.Grid -> PosterGrid(
@@ -539,6 +661,8 @@ private fun ContentByStyle(
             gridState = gridState,
             onItemTap = onItemTap,
             onItemLongPress = onItemLongPress,
+            onPosterExitUp = onPosterExitUp,
+            posterFocusHandle = posterFocusHandle,
         )
 
         ListDisplayStyle.LargeGrid -> PosterGrid(
@@ -550,25 +674,27 @@ private fun ContentByStyle(
             gridState = gridState,
             onItemTap = onItemTap,
             onItemLongPress = onItemLongPress,
+            onPosterExitUp = onPosterExitUp,
+            posterFocusHandle = posterFocusHandle,
         )
 
         ListDisplayStyle.Banner -> BannerGrid(state, onLoadMore = onLoadMore, gridState = gridState, onItemTap = onItemTap, onItemLongPress = onItemLongPress)
-        ListDisplayStyle.List -> CardList(state, onLoadMore = onLoadMore, gridState = gridState) { item ->
-            ListCard(item, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
+        ListDisplayStyle.List -> CardList(state, onLoadMore = onLoadMore, gridState = gridState) { item, modifier ->
+            ListCard(item, modifier = modifier, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
         }
 
-        ListDisplayStyle.List2 -> CardList(state, onLoadMore = onLoadMore, gridState = gridState) { item ->
-            CompactCard(item, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
+        ListDisplayStyle.List2 -> CardList(state, onLoadMore = onLoadMore, gridState = gridState) { item, modifier ->
+            CompactCard(item, modifier = modifier, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
         }
 
-        ListDisplayStyle.TextList -> CardList(state, onLoadMore = onLoadMore, gridState = gridState, minCardWidth = 300.dp) { item ->
-            TextListCard(item, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
+        ListDisplayStyle.TextList -> CardList(state, onLoadMore = onLoadMore, gridState = gridState, minCardWidth = 300.dp) { item, modifier ->
+            TextListCard(item, modifier = modifier, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
         }
 
-        ListDisplayStyle.Card -> CardList(state, onLoadMore = onLoadMore, gridState = gridState) { item ->
+        ListDisplayStyle.Card -> CardList(state, onLoadMore = onLoadMore, gridState = gridState) { item, modifier ->
             LargeCard(
                 item,
-                modifier = Modifier.padding(bottom = 16.dp),
+                modifier = modifier.padding(bottom = 16.dp),
                 onClick = { onItemTap(item) },
                 onLongClick = { onItemLongPress(item) },
             )
@@ -586,6 +712,8 @@ private fun PosterGrid(
     gridState: LazyGridState,
     onItemTap: (VodItem) -> Unit,
     onItemLongPress: (VodItem) -> Unit,
+    onPosterExitUp: () -> Boolean = { false },
+    posterFocusHandle: FluentGridFocusHandle? = null,
 ) {
     val modern = isModernUi()
     LoadMoreEffect(
@@ -593,13 +721,35 @@ private fun PosterGrid(
         lastVisibleIndex = { gridState.lastVisibleIndex() },
         onLoadMore = onLoadMore,
     )
+    val tvUi = isTvUi()
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
     // 按实际可用宽度算列数：横屏/平板自动加列，侧边导航让出的宽度不算
+    // TV 海报墙约 6 列封顶（蜂蜜骨架），4K 高密度屏也不再摊薄成 7-8 列
     val columns = gridColumns(
         screenWidthDp = listWidthDp(maxWidth, modern),
         style = if (isLarge) ListDisplayStyle.LargeGrid else ListDisplayStyle.Grid,
         isWide = ratio > 1.2f,
-    )
+    ).let { if (tvUi) it.coerceAtMost(6) else it }
+    // 流畅版 TV 首页海报墙走原生 RecyclerView（见 FluentPosterGrid），不走 Compose 网格重组
+    if (tvUi) {
+        FluentPosterGrid(
+            items = state.items,
+            columns = columns,
+            ratio = ratio,
+            loadingMore = state.loadingMore,
+            onLoadMore = onLoadMore,
+            onItemTap = onItemTap,
+            onItemLongPress = onItemLongPress,
+            // 明确宽高（不用 fillMaxSize 猜）：海报墙严格等于分类行以下可用区，
+            // 列宽在墙内按此宽度精确算，6 列完整在屏内
+            modifier = Modifier.width(maxWidth).height(maxHeight),
+            onExitUp = onPosterExitUp,
+            focusHandle = posterFocusHandle,
+            restoreScope = state.selectedTypeId,
+        )
+        return@BoxWithConstraints
+    }
+    val itemKeys = remember(state.items) { uniqueKeysOf(state.items) }
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
@@ -609,12 +759,14 @@ private fun PosterGrid(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(if (modern) 16.dp else 12.dp),
     ) {
-        gridItemsIndexed(state.items, key = { _, it -> uniqueKeyOf(state.items, it) }) { index, item ->
+        gridItemsIndexed(state.items, key = { index, _ -> itemKeys[index] }) { index, item ->
             val itemOval = item.style?.type.equals("oval", true) ||
                 (item.style == null && oval)
             RefreshEntrance(index, columns, gridState) {
                 PosterCard(
                     item,
+                    modifier = Modifier.tvFocusRestore("home-item:" + itemKeys[index])
+                        ,
                     // oval holder 始终按 1:1 裁切，不能沿用海报比例导致椭圆。
                     ratio = if (itemOval) 1f else item.style?.ratio?.takeIf { it > 0f } ?: ratio,
                     oval = itemOval,
@@ -646,6 +798,7 @@ private fun BannerGrid(
     )
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
     val columns = gridColumns(listWidthDp(maxWidth, modern), ListDisplayStyle.Banner)
+    val itemKeys = remember(state.items) { uniqueKeysOf(state.items) }
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
@@ -654,9 +807,9 @@ private fun BannerGrid(
         horizontalArrangement = Arrangement.spacedBy(if (modern) 12.dp else 8.dp),
         verticalArrangement = Arrangement.spacedBy(if (modern) 14.dp else 2.dp),
     ) {
-        gridItemsIndexed(state.items, key = { _, it -> uniqueKeyOf(state.items, it) }) { index, item ->
+        gridItemsIndexed(state.items, key = { index, _ -> itemKeys[index] }) { index, item ->
             RefreshEntrance(index, columns, gridState) {
-                BannerCard(item, onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
+                BannerCard(item, modifier = Modifier.tvFocusRestore("home-item:" + itemKeys[index]), onClick = { onItemTap(item) }, onLongClick = { onItemLongPress(item) })
             }
         }
         if (state.loadingMore) {
@@ -673,7 +826,7 @@ private fun CardList(
     gridState: LazyGridState,
     /** 单列卡片在宽屏上的最小卡宽：放得下两张就并排，竖屏手机保持单列 */
     minCardWidth: androidx.compose.ui.unit.Dp = 340.dp,
-    itemContent: @Composable (VodItem) -> Unit,
+    itemContent: @Composable (VodItem, Modifier) -> Unit,
 ) {
     LoadMoreEffect(
         state = state,
@@ -684,6 +837,7 @@ private fun CardList(
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         val inner = maxWidth - modernInset(modern) * 2
         val columns = if (maxWidth < 600.dp) 1 else com.github.tvbox.osc.mobile.ui.adaptive.adaptiveColumns(inner, minCardWidth, 12.dp, max = 4)
+        val itemKeys = remember(state.items) { uniqueKeysOf(state.items) }
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(columns),
@@ -691,8 +845,8 @@ private fun CardList(
             contentPadding = PaddingValues(start = modernInset(modern), end = modernInset(modern), top = 8.dp, bottom = bottomNavClearance(ListBottomPadding, ignoreVisibility = true)),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            gridItemsIndexed(state.items, key = { _, it -> uniqueKeyOf(state.items, it) }) { index, item ->
-                RefreshEntrance(index, columns, gridState) { itemContent(item) }
+            gridItemsIndexed(state.items, key = { index, _ -> itemKeys[index] }) { index, item ->
+                RefreshEntrance(index, columns, gridState) { itemContent(item, Modifier.tvFocusRestore("home-item:" + itemKeys[index])) }
             }
             if (state.loadingMore) {
                 item(span = { GridItemSpan(maxLineSpan) }) { LoadingMoreRow() }
@@ -750,14 +904,14 @@ private fun LazyGridState.lastVisibleIndex(): Int =
 private fun VodItem.keyOf(): String = id.ifEmpty { name + pic }
 
 /** 站源列表可能出现完全相同的条目（node 源聚合常见），key 重复会崩 LazyList —— 附首个索引去重 */
-private fun uniqueKeyOf(items: List<VodItem>, item: VodItem): String {
-    val base = item.keyOf()
-    var seen = 0
-    for (candidate in items) {
-        if (candidate === item) return if (seen == 0) base else "$base#$seen"
-        if (candidate.keyOf() == base) seen++
+private fun uniqueKeysOf(items: List<VodItem>): List<String> {
+    val seen = HashMap<String, Int>(items.size)
+    return items.map { item ->
+        val base = item.keyOf()
+        val count = seen.getOrDefault(base, 0)
+        seen[base] = count + 1
+        if (count == 0) base else "$base#$count"
     }
-    return base
 }
 
 private fun gridColumns(
@@ -861,4 +1015,29 @@ private fun RefreshEntrance(index: Int, columns: Int, grid: LazyGridState, conte
         return
     }
     Box(Modifier.refreshEntrance(pulse, index, columns, grid), propagateMinConstraints = true) { content() }
+}
+
+
+/** 加载失败/暂无数据重试：TV 自动落焦（分类下键也可达）、白底深字焦点、上键几何回分类 */
+@Composable
+private fun HomeRetryButton(onRefresh: () -> Unit) {
+    val requester = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (isTvUi()) {
+            kotlinx.coroutines.delay(200)
+            runCatching { requester.requestFocus() }
+        }
+    }
+    Box(
+        Modifier.focusRequester(requester)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (focused) Color.White else Color(0xFF1F2631))
+            .clickable { onRefresh() }
+            .padding(horizontal = 26.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("重试", color = if (focused) Color(0xFF10141A) else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+    }
 }

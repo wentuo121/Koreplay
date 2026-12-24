@@ -124,9 +124,9 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     public void initPlayer() {
         if (mLoadControl == null) {
             mLoadControl = new DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 30_000, 1_000, 3_000)
-                    .setTargetBufferBytes(32 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .setBufferDurationsMs(30_000, 300_000, 1_500, 3_000)
+                    .setTargetBufferBytes(384 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(true)
                     .setBackBuffer(0, false)
                     .build();
         }

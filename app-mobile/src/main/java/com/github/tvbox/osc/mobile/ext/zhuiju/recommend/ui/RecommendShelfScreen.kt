@@ -89,6 +89,7 @@ import com.github.tvbox.osc.mobile.ui.adaptive.posterColumns
 import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModelFade
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -145,7 +146,8 @@ internal fun RecommendShelfScreen(
     val galleryState = rememberLazyGridState()
     val archetype = shelf.archetype
     val entranceMotion = remember(shelf.key) { ShelfEntranceMotion.forShelf(shelf.key) }
-    val motionFactor = com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current.motion.factor
+    // 流畅版 TV：入场动画全关（整屏缩放/旋转/错峰入场每帧重组整页）；手机按主题动效设置
+    val motionFactor = if (com.github.tvbox.osc.mobile.ui.theme.isTvUi()) 0f else com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current.motion.factor
     val motionEnabled = motionFactor > 0f
     val isStudioBanner = shelf.style == ShelfStyle.STUDIO_PORTAL
 
@@ -637,7 +639,7 @@ private fun LandscapeEditorialRail(
     ) {
         previewPosters.firstOrNull()?.let { backdrop ->
             AsyncImage(
-                model = rememberPicModelFade(backdrop),
+                model = rememberPicModelFade(backdrop, 320),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (c.isDark) 0.14f else 0.055f },
@@ -842,7 +844,7 @@ private fun CuratedPosterWall(
                                             else -> 0f
                                         }
                                     }
-                                    .shadow(7.dp, RoundedCornerShape(8.dp), spotColor = c.shadowSpot)
+                                    .tvShadow(7.dp, RoundedCornerShape(8.dp), spotColor = c.shadowSpot)
                                     .clip(RoundedCornerShape(8.dp))
                                     .border(
                                         0.7.dp,
@@ -851,7 +853,7 @@ private fun CuratedPosterWall(
                                     ),
                             ) {
                                 AsyncImage(
-                                    model = rememberPicModelFade(poster),
+                                    model = rememberPicModelFade(poster, 480),
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize(),
@@ -945,7 +947,7 @@ private fun BoxScope.PosterWallCover(
             .align(Alignment.Center)
             .offset(x = x, y = if (primary) 0.dp else 3.dp)
             .graphicsLayer { rotationZ = rotation }
-            .shadow(if (primary) 13.dp else 7.dp, shape, spotColor = c.shadowSpot)
+            .tvShadow(if (primary) 13.dp else 7.dp, shape, spotColor = c.shadowSpot)
             .clip(shape)
             .background(c.surfaceAlt)
             .border(
@@ -956,7 +958,7 @@ private fun BoxScope.PosterWallCover(
             .size(width, height),
     ) {
         AsyncImage(
-            model = rememberPicModelFade(url),
+            model = rememberPicModelFade(url, 480),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
@@ -982,14 +984,14 @@ private fun LandscapeStudioMonolithRail(
             .width(252.dp)
             .fillMaxHeight()
             .padding(start = 24.dp, end = 6.dp, top = 14.dp, bottom = 22.dp)
-            .shadow(if (c.isDark) 10.dp else 16.dp, shape, ambientColor = accent.copy(alpha = 0.28f), spotColor = c.shadowSpot)
+            .tvShadow(if (c.isDark) 10.dp else 16.dp, shape, ambientColor = accent.copy(alpha = 0.28f), spotColor = c.shadowSpot)
             .clip(shape)
             .background(Color(0xFF10131C))
             .border(0.8.dp, accent.copy(alpha = 0.36f), shape),
     ) {
         if (!backdropUrl.isNullOrBlank()) {
             AsyncImage(
-                model = rememberPicModelFade(backdropUrl),
+                model = rememberPicModelFade(backdropUrl, 640),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.Center,
@@ -1199,10 +1201,11 @@ private fun WidescreenLandscapeLeadFeature(
             .fillMaxWidth()
             .height(208.dp)
             .prismPressScale(0.99f)
-            .shadow(if (c.isDark) 10.dp else 14.dp, cardShape, spotColor = c.shadowSpot)
+            .tvShadow(if (c.isDark) 10.dp else 14.dp, cardShape, spotColor = c.shadowSpot)
             .clip(cardShape)
             .background(c.surface)
             .border(0.65.dp, c.hairline, cardShape)
+            .tvFocusHighlight(cardShape, scaleAmount = 1f) // 流畅版 TV 焦点只描边不缩放
             .clickable(onClick = onClick),
     ) {
         // 左侧宽幕剧照（带右下渐融 + 官方透明 Logo）
@@ -1213,7 +1216,7 @@ private fun WidescreenLandscapeLeadFeature(
                 .background(c.surfaceAlt),
         ) {
             AsyncImage(
-                model = rememberPicModelFade(art),
+                model = rememberPicModelFade(art, 640),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
@@ -1232,7 +1235,7 @@ private fun WidescreenLandscapeLeadFeature(
                         ),
                 )
                 AsyncImage(
-                    model = rememberPicModelFade(logo),
+                    model = rememberPicModelFade(logo, 400),
                     contentDescription = item.title,
                     contentScale = ContentScale.Fit,
                     alignment = Alignment.BottomStart,
@@ -1331,19 +1334,20 @@ private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
             .prismPressScale(0.985f)
             .clip(shape)
             .background(if (c.wallpaper) c.surface else Color.Transparent)
+            .tvFocusHighlight(shape, scaleAmount = 1f) // 流畅版 TV 焦点只描边不缩放
             .clickable(onClick = onClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .shadow(if (c.isDark) 10.dp else 14.dp, shape, spotColor = c.shadowSpot)
+                .tvShadow(if (c.isDark) 10.dp else 14.dp, shape, spotColor = c.shadowSpot)
                 .clip(shape)
                 .background(c.surfaceAlt)
                 .border(0.6.dp, c.hairline, shape),
         ) {
             AsyncImage(
-                model = rememberPicModelFade(art),
+                model = rememberPicModelFade(art, 640),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
@@ -1362,7 +1366,7 @@ private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
                         ),
                 )
                 AsyncImage(
-                    model = rememberPicModelFade(logo),
+                    model = rememberPicModelFade(logo, 400),
                     contentDescription = item.title,
                     contentScale = ContentScale.Fit,
                     alignment = Alignment.BottomStart,
@@ -1440,19 +1444,20 @@ private fun WidescreenCleanTile(item: RecommendItem, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .prismPressScale()
+            .tvFocusHighlight(shape, scaleAmount = 1f) // 流畅版 TV 焦点只描边不缩放
             .clickable(onClick = onClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .shadow(if (c.isDark) 6.dp else 9.dp, shape, spotColor = c.shadowSpot)
+                .tvShadow(if (c.isDark) 6.dp else 9.dp, shape, spotColor = c.shadowSpot)
                 .clip(shape)
                 .background(c.surfaceAlt)
                 .border(0.55.dp, c.hairline, shape),
         ) {
             AsyncImage(
-                model = rememberPicModelFade(art),
+                model = rememberPicModelFade(art, 640),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
@@ -1542,19 +1547,20 @@ private fun DoubanBorderlessPosterCard(item: RecommendItem, onClick: () -> Unit)
         modifier = Modifier
             .fillMaxWidth()
             .prismPressScale()
+            .tvFocusHighlight(posterShape, scaleAmount = 1f) // 流畅版 TV 焦点只描边不缩放
             .clickable(onClick = onClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .shadow(if (c.isDark) 6.dp else 10.dp, posterShape, spotColor = c.shadowSpot)
+                .tvShadow(if (c.isDark) 6.dp else 10.dp, posterShape, spotColor = c.shadowSpot)
                 .clip(posterShape)
                 .background(c.surfaceAlt)
                 .border(0.55.dp, c.hairline, posterShape),
         ) {
             AsyncImage(
-                model = rememberPicModelFade(item.fullPosterPath.ifEmpty { item.fullBackdropPath }),
+                model = rememberPicModelFade(item.fullPosterPath.ifEmpty { item.fullBackdropPath }, 480),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -1687,14 +1693,14 @@ private fun StudioBrandHeroBanner(
         modifier = Modifier
             .fillMaxWidth()
             .height(138.dp)
-            .shadow(if (c.isDark) 8.dp else 12.dp, shape, ambientColor = accent.copy(alpha = 0.25f), spotColor = c.shadowSpot)
+            .tvShadow(if (c.isDark) 8.dp else 12.dp, shape, ambientColor = accent.copy(alpha = 0.25f), spotColor = c.shadowSpot)
             .clip(shape)
             .background(Color(0xFF13151F))
             .border(0.7.dp, accent.copy(alpha = 0.35f), shape),
     ) {
         if (!backdropUrl.isNullOrBlank()) {
             AsyncImage(
-                model = rememberPicModelFade(backdropUrl),
+                model = rememberPicModelFade(backdropUrl, 640),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
@@ -1760,19 +1766,20 @@ private fun StudioPosterTile(item: RecommendItem, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .prismPressScale()
+            .tvFocusHighlight(shape, scaleAmount = 1f) // 流畅版 TV 焦点只描边不缩放
             .clickable(onClick = onClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .shadow(if (c.isDark) 6.dp else 9.dp, shape, spotColor = c.shadowSpot)
+                .tvShadow(if (c.isDark) 6.dp else 9.dp, shape, spotColor = c.shadowSpot)
                 .clip(shape)
                 .background(c.surfaceAlt)
                 .border(0.55.dp, c.hairline, shape),
         ) {
             AsyncImage(
-                model = rememberPicModelFade(item.fullPosterPath.ifEmpty { item.fullBackdropPath }),
+                model = rememberPicModelFade(item.fullPosterPath.ifEmpty { item.fullBackdropPath }, 480),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -1807,7 +1814,7 @@ private fun ArchetypePrismBackdrop(
     Box(Modifier.fillMaxSize()) {
         if (!artUrl.isNullOrBlank()) {
             AsyncImage(
-                model = rememberPicModelFade(artUrl),
+                model = rememberPicModelFade(artUrl, 640),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
@@ -1900,14 +1907,14 @@ private fun CardDealPosterStack(
                     .graphicsLayer {
                         rotationZ = fan * 8f
                     }
-                    .shadow(18.dp, shape, spotColor = accent.copy(alpha = 0.48f))
+                    .tvShadow(18.dp, shape, spotColor = accent.copy(alpha = 0.48f))
                     .clip(shape)
                     .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.72f), Color(0xFF111827), Color(0xFF080B12))))
                     .border(1.dp, Color.White.copy(alpha = 0.72f), shape),
             ) {
                 if (art.isNotBlank()) {
                     AsyncImage(
-                        model = rememberPicModelFade(art),
+                        model = rememberPicModelFade(art, 640),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

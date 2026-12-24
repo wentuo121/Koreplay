@@ -67,8 +67,8 @@ object PlaybackPrefs {
 
     /** 1 IJK，2 EXO */
     var engine: Int
-        get() = Hawk.get(HawkConfig.PLAY_TYPE, 2)
-        set(value) { Hawk.put(HawkConfig.PLAY_TYPE, value) }
+        get() = 2 // TV版已删IJK，只用EXO
+        set(value) { Hawk.put(HawkConfig.PLAY_TYPE, 2) }
 
     var ijkCodec: String
         get() = Hawk.get(HawkConfig.IJK_CODEC, "硬解码")

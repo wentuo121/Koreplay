@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.FilterGroup
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.mobile.data.FilterOption
 import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperSurface
 
@@ -146,6 +147,7 @@ fun FilterBar(
                                 Box(
                                     Modifier
                                         .size(28.dp)
+                                        .tvFocusHighlight(CircleShape)
                                         .clip(CircleShape)
                                         .background(scheme.surfaceVariant)
                                         .clickable { sheetGroup = group },
@@ -194,12 +196,13 @@ fun FilterBar(
 private fun FilterChip(name: String, selected: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
-    val isLight = scheme.surface.luminance() > 0.5f
+    val isLight = scheme.onSurface.luminance() < 0.5f // 玻璃色板 surface 半透明白，靠文字色判明暗
     val jellyBg = if (selected) scheme.primary.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.12f)
     val jellyBorder = if (selected) scheme.primary.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.32f)
     val topLight = Color.White.copy(alpha = if (selected) 0.32f else 0.2f)
     Box(
         Modifier
+            .tvFocusHighlight(shape)
             .clip(shape)
             .then(
                 if (isLight) {
@@ -297,6 +300,7 @@ fun FilterGroupSheet(
                     tint = scheme.onSurfaceVariant,
                     modifier = Modifier
                         .size(22.dp)
+                        .tvFocusHighlight(CircleShape)
                         .clickable(onClick = onDismiss),
                 )
             }
@@ -346,6 +350,7 @@ private fun FilterOptionCell(
         Modifier
             .width(width)
             .height(46.dp)
+            .tvFocusHighlight(RoundedCornerShape(10.dp))
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) scheme.primaryContainer else wallpaperSurface(scheme.surface))
             .border(

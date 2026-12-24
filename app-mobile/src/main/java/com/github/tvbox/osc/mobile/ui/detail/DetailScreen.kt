@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.detail
 
+import com.github.tvbox.osc.mobile.ui.search.isTvDevice
+
 import com.github.tvbox.osc.mobile.ui.theme.detailTitleFontSize
 import com.github.tvbox.osc.mobile.ui.theme.detailTitleLineHeight
 
@@ -31,6 +33,11 @@ import com.github.tvbox.osc.mobile.ui.anim.AppMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.ScrollState
@@ -66,6 +73,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import com.github.tvbox.osc.mobile.ui.player.EpisodesPerPage
@@ -86,6 +94,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Source
 import androidx.compose.material.icons.rounded.Star
@@ -117,6 +126,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -155,6 +165,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.SubcomposeAsyncImage
 import com.github.tvbox.osc.mobile.data.DetailInfo
 import com.github.tvbox.osc.mobile.data.DetailUiState
 import com.github.tvbox.osc.mobile.data.PlayRequest
@@ -166,6 +177,7 @@ import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.ui.home.PosterCard
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import com.github.tvbox.osc.mobile.ui.image.rememberPicModelLarge
 import com.github.tvbox.osc.mobile.ui.image.rememberBackdropLightIcons
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
@@ -173,6 +185,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
 import com.github.tvbox.osc.mobile.ui.wallpaper.secondaryTextColor
 import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
+import com.github.tvbox.osc.mobile.ui.theme.FluentColors
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import kotlinx.coroutines.launch
 
 /** 扩展插件登记的详情页签：插在「简介/剧情」和「推荐/快搜」之间 */
@@ -253,6 +267,8 @@ fun DetailScreen(
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
+    // 方案C蜂蜜骨架（仅TV）：左海报/小窗播放器、右信息分区；手机/平板原样
+    val tvUi = isTvUi()
     // 用户壁纸：有壁纸时海报沉浸背景让位
     val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state.collectAsStateWithLifecycle()
     val wallpaperActive = wallpaper.isActive
@@ -267,7 +283,8 @@ fun DetailScreen(
             listOfNotNull((state.effectiveInfo ?: state.info)?.pic?.takeIf { it.isNotBlank() })
         else -> emptyList()
     }
-    val immersive = ambientUrls.isNotEmpty() && !wallpaperActive
+    // TV 不铺主视觉大图挡焦点，保留月光磨砂底（主题层）；沉浸大图只留手机/平板
+    val immersive = ambientUrls.isNotEmpty() && !wallpaperActive && !tvUi
     // 背景 12s 轮换，图标按当前这张取色
     var ambientIndex by remember(ambientUrls) { mutableIntStateOf(0) }
     LaunchedEffect(ambientUrls) {
@@ -588,11 +605,16 @@ fun DetailScreen(
     val endInset = com.github.tvbox.osc.mobile.ui.adaptive.safeEndInset()
     val usableWidth = layout.widthDp.dp - startInset - endInset
     // 播放器宽：最多占 58%，且 16:9 的高度放得进状态栏以下
-    val playerWidth = if (split) {
+    val playerWidth = if (split && tvUi) {
+        // TV 小窗放大到约屏宽 48%（16:9），右栏约 52% 排信息/线路/选集
+        minOf(usableWidth * 0.48f, 614.dp).coerceAtLeast(320.dp)
+    } else if (split) {
         minOf(usableWidth * 0.58f, (layout.heightDp.dp - statusTop) * 16f / 9f).coerceAtLeast(240.dp)
     } else {
         0.dp
     }
+    // TV 入口焦点只抢一次（落播放钮）；切页签/退全屏不重复抢，返回靠 TvFocusMemory 原位恢复
+    var tvEntryFocusClaimed by remember(showKey) { mutableStateOf(false) }
 
     // 竖屏详情页：播放器下方那块区域在「页签 + 内容」和「面板」之间二选一
     val inlineHost = !fullscreen && !pip && !split && layout.portrait
@@ -623,10 +645,10 @@ fun DetailScreen(
                 Column(Modifier.width(playerWidth).fillMaxHeight()) {
                     Spacer(Modifier.fillMaxWidth().height(statusTop))
                     Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-                    LandscapeNowPlaying(state = state, immersive = immersive, modifier = Modifier.weight(1f))
+                    LandscapeNowPlaying(state = state, immersive = immersive, showPoster = tvUi, modifier = Modifier.weight(1f))
                 }
             }
-            Column(Modifier.weight(1f).fillMaxHeight()) {
+            Column(Modifier.weight(1f).fillMaxHeight().padding(end = if (split && tvUi) 20.dp else 0.dp)) {
                 // 状态栏留白 + 播放器占位（16:9）；分栏时播放器在左栏，这里只留状态栏
                 Spacer(Modifier.fillMaxWidth().height(statusTop))
                 if (!split) Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
@@ -722,6 +744,19 @@ fun DetailScreen(
                             onToggleSummary = onToggleSummary,
                             onShowPoster = { posterOpen = true },
                             onOpenLink = onOpenVodLink,
+                            tvUi = tvUi,
+                            entryFocus = tvUi && !tvEntryFocusClaimed,
+                            onEntryFocusClaimed = { tvEntryFocusClaimed = true },
+                            onPlayPrimary = { index ->
+                                // 确认即播：进全屏播放；已在播同一集只进全屏不重播
+                                val alreadyPlaying = state.inlinePlay != null &&
+                                    state.playingEpisodeIndex == index &&
+                                    state.playingSourceIndex == state.sourceIndex
+                                fullscreen = true
+                                if (!alreadyPlaying) playEpisode(index)
+                            },
+                            isFavorite = isFavorite,
+                            onToggleFavorite = onToggleFavorite,
                         )
 
                         plotTabIndex -> state.tmdb?.let { tmdb ->
@@ -835,7 +870,7 @@ fun DetailScreen(
             session = session,
             fullscreen = fullscreen || pip,
             poster = state.tmdb?.posterPath?.takeIf { it.isNotEmpty() }
-                ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w500") }
+                ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w780") }
                 ?: state.effectiveInfo?.pic.orEmpty(),
             resolving = state.resolving,
             canPlay = state.currentSource?.episodes.orEmpty().isNotEmpty(),
@@ -947,11 +982,16 @@ fun DetailScreen(
                     .clickable { posterOpen = false },
                 contentAlignment = Alignment.Center,
                 ) {
+                // 大图查看按屏高解码（旧版走默认 480px 拉满屏，必然糊）
+                val viewerDensity = LocalDensity.current.density
+                val viewerH = (LocalConfiguration.current.screenHeightDp * viewerDensity).toInt().coerceIn(720, 1440)
                 AsyncImage(
-                    model = rememberPicModel(
+                    model = rememberPicModelLarge(
                         state.tmdb?.posterPath?.takeIf { it.isNotEmpty() }
                             ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w780") }
                             ?: state.effectiveInfo?.pic.orEmpty(),
+                        widthPx = viewerH * 2 / 3,
+                        heightPx = viewerH,
                     ),
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
@@ -990,8 +1030,18 @@ private fun IntroTab(
     onToggleSummary: () -> Unit,
     onShowPoster: () -> Unit,
     onOpenLink: (VodLinkSpan) -> Unit = {},
+    tvUi: Boolean = false,
+    entryFocus: Boolean = false,
+    onEntryFocusClaimed: () -> Unit = {},
+    onPlayPrimary: (Int) -> Unit = onPlay,
+    isFavorite: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
+    // TV 焦点链锚点：播放钮 ↔ 线路 ↔ 选集
+    val playFocus = remember { FocusRequester() }
+    val sourceFocus = remember { FocusRequester() }
+    val episodeFocus = remember { FocusRequester() }
     val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state
         .collectAsStateWithLifecycle()
     val wallpaperActive = wallpaper.isActive
@@ -1016,23 +1066,51 @@ private fun IntroTab(
     )
     val pageItems = paging.items
     val compact = mode == EpisodeDisplayMode.SHORT
+    // TV 入口落点：等剧集到齐后把焦点送到播放钮（只抢一次，见调用方 claimed）
+    LaunchedEffect(entryFocus, rawEpisodes.isNotEmpty()) {
+        if (!entryFocus || rawEpisodes.isEmpty()) return@LaunchedEffect
+        repeat(3) {
+            kotlinx.coroutines.delay(350)
+            if (runCatching { playFocus.requestFocus() }.getOrDefault(false)) {
+                onEntryFocusClaimed()
+                return@LaunchedEffect
+            }
+        }
+        onEntryFocusClaimed()
+    }
     val limitGapPx = with(LocalDensity.current) { ItemTopGap.toPx() }
     val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
     BoxWithConstraints(Modifier.fillMaxSize().testTag("detailIntroViewport")) {
         val viewportHeightPx = constraints.maxHeight
-        // 横屏页签区很矮：选集视口不超过页签区高度，滚到限位后整块都在屏内
-        val inlineHeight = if (landscapeWindow) minOf(baseInlineHeight, maxHeight) else baseInlineHeight
+        // TV：选集视口 = 页签区高 - 上方各块估算高，贴到屏底，不在选集下留整片空白。
+        // 估算按各块满高取（简介含标题+胶囊+3行摘要）：宁可简介短时底部留一小条，
+        // 也不能估小把选集末行裁在屏外——网格内部认为末行可见，不会自己滚出来。
+        // 集数少时右侧下半会空一大片：各区块间距拉开、选集加高、底部补简介卡（见网格尾项）
+        val tvFewEpisodes = tvUi && rawEpisodes.size in 1..12
+        val tvExtraGap = if (tvFewEpisodes) 16.dp else 0.dp
+        val tvFixedEstimate = (if (modern) 176.dp else 182.dp) + 56.dp + tvExtraGap * 3 +
+            (if (state.sources.isEmpty()) 0.dp else if (modern) 78.dp else 70.dp) +
+            (if (state.qualities.size > 1) 74.dp else 0.dp) +
+            (if (modern) 44.dp else 58.dp) +
+            (if (rawEpisodes.size > EpisodesPerPage) 42.dp else 0.dp)
+        val inlineHeight = when {
+            tvUi -> (maxHeight - tvFixedEstimate).coerceAtLeast(160.dp)
+            landscapeWindow -> minOf(baseInlineHeight, maxHeight)
+            else -> baseInlineHeight
+        }
         // 只把简介高度计入外层的可滚动范围。播放源、合集头和选集视口
         // 在同一个内容面板里移动，但选集的高度/末行补白不增加外层范围。
         Layout(
             modifier = Modifier
                 .fillMaxSize()
+                .focusGroup()
                 .verticalScroll(pageState, overscrollEffect = null)
                 .onGloballyPositioned(gate::setContent),
             content = {
                 Box(Modifier.fillMaxWidth()) {
                     if (modern) state.effectiveInfo?.let { info ->
                         ModernIntroCard(
+                            hidePoster = tvUi,
                             info = info,
                             tmdb = state.tmdb,
                             loading = state.detailLoading,
@@ -1043,6 +1121,7 @@ private fun IntroTab(
                         )
                     } else state.effectiveInfo?.let { info ->
                         IntroCard(
+                            hidePoster = tvUi,
                             info = info,
                             tmdb = state.tmdb,
                             tmdbAmbientActive = immersive,
@@ -1056,15 +1135,32 @@ private fun IntroTab(
                     }
                 }
                 Column(Modifier.fillMaxWidth()) {
+                    if (tvUi) {
+                        TvDetailPlayRow(
+                            state = state,
+                            isFavorite = isFavorite,
+                            onPlayPrimary = onPlayPrimary,
+                            onToggleFavorite = onToggleFavorite,
+                            onToggleSummary = onToggleSummary,
+                            playFocus = playFocus,
+                            sourceFocus = sourceFocus,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp + tvExtraGap),
+                        )
+                    }
                     if (modern) {
                         // 现代：边距放进横滑列表里，胶囊能滑到屏幕边；限位锚点仍是「线路」块顶部
                         if (state.sources.isNotEmpty()) {
-                            ModernSourceSelector(
-                                sources = state.sources,
-                                selected = state.sourceIndex,
-                                onSelect = onSelectSource,
-                                modifier = Modifier.padding(top = ItemTopGap).onGloballyPositioned(gate::setLimit),
-                            )
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .then(if (tvUi) Modifier.focusRequester(sourceFocus).focusGroup().focusProperties { up = playFocus; down = episodeFocus } else Modifier),
+                            ) {
+                                ModernSourceSelector(
+                                    sources = state.sources,
+                                    selected = state.sourceIndex,
+                                    onSelect = onSelectSource,
+                                    modifier = Modifier.padding(top = if (tvUi) 12.dp + tvExtraGap else ItemTopGap).onGloballyPositioned(gate::setLimit),
+                                )
+                            }
                         }
                         if (state.qualities.size > 1) {
                             ModernQualitySelector(
@@ -1087,7 +1183,7 @@ private fun IntroTab(
                                 if (paging.currentPosition >= 0) paging.jumpTo(paging.currentPosition)
                             },
                             modifier = Modifier
-                                .padding(start = 16.dp, end = 16.dp, top = ItemTopGap, bottom = 4.dp)
+                                .padding(start = 16.dp, end = 16.dp, top = if (tvUi) 10.dp + tvExtraGap else ItemTopGap, bottom = 4.dp)
                                 .then(if (state.sources.isEmpty()) Modifier.onGloballyPositioned(gate::setLimit) else Modifier),
                         )
                         if (rawEpisodes.size > EpisodesPerPage) {
@@ -1101,15 +1197,20 @@ private fun IntroTab(
                             )
                         }
                     } else if (state.sources.isNotEmpty()) {
-                        SourceSelector(
-                            immersive = immersive,
-                            sources = state.sources,
-                            selected = state.sourceIndex,
-                            onSelect = onSelectSource,
-                            modifier = Modifier
-                                .padding(start = 16.dp, end = 16.dp, top = ItemTopGap)
-                                .onGloballyPositioned(gate::setLimit),
-                        )
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .then(if (tvUi) Modifier.focusRequester(sourceFocus).focusGroup().focusProperties { up = playFocus; down = episodeFocus } else Modifier),
+                        ) {
+                            SourceSelector(
+                                immersive = immersive,
+                                sources = state.sources,
+                                selected = state.sourceIndex,
+                                onSelect = onSelectSource,
+                                modifier = Modifier
+                                    .padding(start = 16.dp, end = 16.dp, top = if (tvUi) 12.dp + tvExtraGap else ItemTopGap)
+                                    .onGloballyPositioned(gate::setLimit),
+                            )
+                        }
                     }
                     // 画质行：播放源下面一行，多画质才显示
                     if (!modern && state.qualities.size > 1) {
@@ -1134,7 +1235,7 @@ private fun IntroTab(
                             if (paging.currentPosition >= 0) paging.jumpTo(paging.currentPosition)
                         },
                         modifier = Modifier
-                            .padding(start = 16.dp, end = 8.dp, top = ItemTopGap)
+                            .padding(start = 16.dp, end = 8.dp, top = if (tvUi) 10.dp + tvExtraGap else ItemTopGap)
                             .then(
                                 if (state.sources.isEmpty()) {
                                     Modifier.onGloballyPositioned(gate::setLimit)
@@ -1161,13 +1262,23 @@ private fun IntroTab(
                         Modifier
                             .fillMaxWidth()
                             .height(inlineHeight)
+                            .then(if (tvUi) Modifier.focusRequester(episodeFocus).focusGroup().focusProperties { up = sourceFocus } else Modifier)
                             .nestedScroll(gate.episodeConnection),
                     ) {
                         if (pageItems.isNotEmpty()) {
-                            val episodeCellHeight = if (compact) EpisodeCellHeight else 46.dp
+                            val episodeCellHeight = when {
+                                tvFewEpisodes -> 72.dp
+                                tvUi -> 54.dp
+                                compact -> EpisodeCellHeight
+                                else -> 46.dp
+                            }
                             LazyVerticalGrid(
                                 state = paging.grid,
-                                columns = if (compact) GridCells.Adaptive(82.dp) else GridCells.Fixed(1),
+                                columns = when {
+                                    !compact -> GridCells.Fixed(1)
+                                    tvUi -> GridCells.Adaptive(132.dp)
+                                    else -> GridCells.Adaptive(82.dp)
+                                },
                                 modifier = Modifier.fillMaxSize().testTag("detailEpisodeViewport").onGloballyPositioned {
                                     // 详情页可裁掉网格下半截，定位时只计入实际露出的高度。
                                     visibleGridHeight = it.boundsInWindow().height.toInt()
@@ -1177,10 +1288,11 @@ private fun IntroTab(
                                     start = 16.dp,
                                     end = 16.dp,
                                     top = 4.dp,
-                                    bottom = (inlineHeight - episodeCellHeight - 8.dp).coerceAtLeast(0.dp),
+                                    // TV 不再垫一屏高空白让末行滚到顶：焦点滚动把行带进视口即可
+                                    bottom = if (tvUi) 20.dp else (inlineHeight - episodeCellHeight - 8.dp).coerceAtLeast(0.dp),
                                 ),
-                                horizontalArrangement = Arrangement.spacedBy(EpisodeSpacing),
-                                verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(if (tvUi) 10.dp else EpisodeSpacing),
+                                verticalArrangement = Arrangement.spacedBy(if (tvUi) 10.dp else if (compact) 8.dp else 6.dp),
                             ) {
                                 items(pageItems, key = { it }) { index ->
                                     val episode = rawEpisodes[index]
@@ -1197,13 +1309,47 @@ private fun IntroTab(
                                             InlineRichEpisodeCell(label, description, still, selected, pick)
                                         }
                                     } else if (modern) {
-                                        ModernEpisodeCell(episode, index, label, selected, compact, playing, pick)
+                                        ModernEpisodeCell(episode, index, label, selected, compact, playing, pick, cellHeight = episodeCellHeight)
                                     } else {
                                         EpisodeCell(
                                             episode = episode, index = index, label = label, selected = selected,
                                             compact = compact, wallpaperActive = wallpaperActive,
                                             wallpaperUseLightText = wallpaper.useLightText, onClick = pick,
+                                            cellHeight = episodeCellHeight, tvUi = tvUi,
                                         )
+                                    }
+                                }
+                                if (tvFewEpisodes) {
+                                    // 集数少时选集下补一整块简介卡填满右下，不留大片空蓝；纯文本不抢焦点
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        val info = state.effectiveInfo ?: state.info
+                                        val overview = state.tmdb?.overview?.takeIf { it.isNotBlank() }?.trim()
+                                            ?: info?.content?.let { stripHtml(it) }?.ifBlank { null }
+                                        Column(
+                                            Modifier.fillMaxWidth().padding(top = 6.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(FluentColors.Surface)
+                                                .border(1.dp, FluentColors.Line, RoundedCornerShape(14.dp))
+                                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                                        ) {
+                                            Text("剧情简介", color = FluentColors.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                overview ?: "暂无简介",
+                                                color = FluentColors.TextSub, fontSize = 13.5.sp, lineHeight = 20.sp,
+                                                maxLines = 6, overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(top = 8.dp),
+                                            )
+                                            val meta = listOfNotNull(
+                                                info?.director?.takeIf { it.isNotBlank() }?.let { "导演：$it" },
+                                                info?.actor?.takeIf { it.isNotBlank() }?.let { "演员：$it" },
+                                                info?.remarks?.takeIf { it.isNotBlank() }?.let { "备注：${stripHtml(it)}" },
+                                            ).joinToString("\n")
+                                            if (meta.isNotBlank()) Text(
+                                                meta, color = FluentColors.TextSub, fontSize = 13.sp, lineHeight = 19.sp,
+                                                maxLines = 4, overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(top = 10.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1330,7 +1476,7 @@ private fun QuickSearchTab(
                     .weight(1f)
                     .height(40.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(scheme.surfaceContainerHighest.copy(alpha = 0.6f))
+                    .background(Color.White.copy(alpha = 0.12f))
                     .border(1.dp, scheme.outline.copy(alpha = 0.1f), RoundedCornerShape(20.dp))
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1345,6 +1491,8 @@ private fun QuickSearchTab(
                     androidx.compose.foundation.text.BasicTextField(
                         value = keyword,
                         onValueChange = { keyword = it },
+                        // TV 不弹系统输入法（与搜索页一致）：焦点路过/恢复到这里只闪键盘
+                        readOnly = isTvDevice(),
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = 14.sp,
@@ -1437,7 +1585,7 @@ private fun QuickSearchTab(
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(
                                     if (isSelected) scheme.primary
-                                    else scheme.surfaceContainerHighest.copy(alpha = 0.7f),
+                                    else Color.White.copy(alpha = 0.14f),
                                 )
                                 .clickable { onSelectSource(index) }
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1629,10 +1777,13 @@ private fun DetailTabRow(
         LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             items(tabs.size) { index ->
                 val isSelected = index == selected
+                var tabFocused by remember { mutableStateOf(false) }
                 Column(
                     Modifier
                         .testTag("detailTab$index")
-                        .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(index) }),
+                        .onFocusChanged { tabFocused = it.isFocused }
+                        .background(if (tabFocused) Color.White else Color.Transparent, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 10.dp, vertical = 2.dp).selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(index) }),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     // 文字在 36dp 行内居中，指示条贴 bar 底部（距底 4dp）
@@ -1644,7 +1795,7 @@ private fun DetailTabRow(
                             fontSize = 13.sp,
                             maxLines = 1,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (immersive) {
+                            color = if (tabFocused) Color(0xFF141433) else if (immersive) {
                                 if (isSelected) Color.White else Color.White.copy(alpha = 0.6f)
                             } else if (isSelected) scheme.onSurface else scheme.onSurfaceVariant,
                         )
@@ -1667,30 +1818,15 @@ private fun DetailTabRow(
                 Modifier.fillMaxHeight(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onDanmakuSearch, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        Icons.Rounded.ManageSearch,
-                        contentDescription = "弹幕搜索",
-                        tint = if (immersive) Color.White.copy(alpha = 0.8f) else scheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp),
-                    )
+                TvFocusIconButton("弹幕搜索", onDanmakuSearch, icon = Icons.Rounded.ManageSearch)
+                TvFocusIconButton(if (danmakuOn) "关闭弹幕" else "开启弹幕", onToggleDanmaku) { tint ->
+                    if (danmakuOn) DmOnIcon(iconSize = 22.dp, tint = tint, label = "关闭弹幕")
+                    else DmOffIcon(iconSize = 22.dp, tint = tint, label = "开启弹幕")
                 }
-                IconButton(onClick = onToggleDanmaku, modifier = Modifier.size(36.dp)) {
-                    if (danmakuOn) {
-                        DmOnIcon(iconSize = 22.dp, tint = if (immersive) Color.White else scheme.primary, label = "关闭弹幕")
-                    } else {
-                        DmOffIcon(iconSize = 22.dp, tint = if (immersive) Color.White.copy(alpha = 0.8f) else scheme.onSurfaceVariant, label = "开启弹幕")
-                    }
-                }
-                // 弹幕开关右侧是收藏星标，已收藏时用 error 色
-                IconButton(onClick = onToggleFavorite, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                        contentDescription = if (isFavorite) "取消收藏" else "收藏",
-                        tint = if (isFavorite) scheme.error else scheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
+                TvFocusIconButton(
+                    if (isFavorite) "取消收藏" else "收藏", onToggleFavorite,
+                    icon = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                )
             }
         }
     }
@@ -1698,6 +1834,7 @@ private fun DetailTabRow(
 
 @Composable
 private fun IntroCard(
+    hidePoster: Boolean = false,
     info: DetailInfo,
     tmdb: com.github.tvbox.osc.mobile.data.DetailTmdbInfo?,
     tmdbAmbientActive: Boolean = false,
@@ -1716,13 +1853,14 @@ private fun IntroCard(
         val wallpaper = wallpaperActive
         val summaryW = summaryLines(info, tmdb)
         val posterUrlW = tmdb?.posterPath?.takeIf { it.isNotEmpty() }
-            ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w500") }?.ifEmpty { null }
+            ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w780") }?.ifEmpty { null }
             ?: info.pic.ifEmpty { null }
         Row(
             modifier
                 .padding(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.Top,
         ) {
+            if (!hidePoster) {
             Box(
                 Modifier
                     .size(width = 105.dp, height = 140.dp)
@@ -1740,6 +1878,7 @@ private fun IntroCard(
                 }
             }
             Spacer(Modifier.width(14.dp))
+            }
             Column(
                 Modifier
                     .weight(1f)
@@ -1761,7 +1900,7 @@ private fun IntroCard(
                     Row(
                         Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(scheme.primaryContainer.copy(alpha = 0.5f))
+                            .background(Color.White.copy(alpha = 0.16f))
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1815,7 +1954,7 @@ private fun IntroCard(
     // TMDB 匹配时：海报/简介/年份优先用 TMDB
     val posterUrl = tmdb?.posterPath
         ?.takeIf { it.isNotEmpty() }
-        ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w500") }
+        ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w780") }
         ?.ifEmpty { null }
         ?: info.pic.ifEmpty { null }
     val summary = remember(info, tmdb) { summaryLines(info, tmdb) }
@@ -1823,13 +1962,13 @@ private fun IntroCard(
         modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(if (immersiveCard) Color.Transparent else scheme.surfaceContainerHighest.copy(alpha = 0.9f))
+            .background(if (immersiveCard) Color.Transparent else FluentColors.SurfaceHigh) // 流畅版实心卡 #1F2631，不靠海报底图/主题色
             .then(
                 if (immersiveCard) Modifier
-                else Modifier.border(1.dp, scheme.outlineVariant.copy(alpha = 0.28f), shape),
+                else Modifier.border(1.dp, FluentColors.Line, shape),
             ),
     ) {
-        if (posterUrl != null && !immersiveCard) {
+        if (posterUrl != null && !immersiveCard && !com.github.tvbox.osc.mobile.ui.theme.isTvUi()) { // TV不叠海报底图
             AsyncImage(
                 model = rememberPicModel(posterUrl),
                 contentDescription = null,
@@ -1844,39 +1983,40 @@ private fun IntroCard(
                     .background(
                         Brush.horizontalGradient(
                             listOf(
-                                scheme.surface.copy(alpha = 0.94f),
-                                scheme.surface.copy(alpha = 0.72f),
-                                scheme.surface.copy(alpha = 0.34f),
+                                Color.Black.copy(alpha = 0.55f),
+                                Color.Black.copy(alpha = 0.38f),
+                                Color.Black.copy(alpha = 0.12f),
                             ),
                             endX = 900f,
                         ),
                     ),
             )
         }
-        Row(Modifier.padding(if (immersiveCard) 0.dp else 14.dp)) {
+        Row(Modifier.padding(if (immersiveCard) 0.dp else if (hidePoster) 12.dp else 14.dp)) {
+            if (!hidePoster) {
             Box(
                 Modifier
                     .size(width = 105.dp, height = 140.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(scheme.surfaceVariant)
+                    .background(FluentColors.SurfaceHigh)
                     .clickable(onClick = onShowPoster),
             ) {
-                if (posterUrl != null) {
-                    AsyncImage(
-                        model = rememberPicModel(posterUrl),
-                        contentDescription = info.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+                DetailPosterImage(
+                    urls = listOfNotNull(posterUrl, info.pic.ifEmpty { null }).distinct(),
+                    title = info.name,
+                    modifier = Modifier.fillMaxSize(),
+                    displayWidthDp = 105f,
+                )
             }
             Spacer(Modifier.width(12.dp))
+            }
             Column(
                 Modifier
                     .weight(1f)
-                    .heightIn(min = 140.dp)
+                    .heightIn(min = if (hidePoster) 0.dp else 140.dp)
                     .testTag("detailIntroInfo")
-                    .clickable(onClick = onToggle),
+                    // TV 信息卡不做焦点落点（无焦点框、简介钮已能展开），上键直达页签
+                    .then(if (hidePoster) Modifier else Modifier.clickable(onClick = onToggle)),
             ) {
                 // 有 TMDB logo 时标题行换成 logo 图（h38 + 投影）
                 val logoUrl = tmdb?.displayLogoPath?.takeIf { it.isNotEmpty() }
@@ -1898,7 +2038,7 @@ private fun IntroCard(
                                     translationY = 4.dp.toPx()
                                     alpha = 0.36f
                                 }
-                                .blur(10.dp),
+                                .then(if (isTvDevice()) Modifier else Modifier.blur(10.dp)),
                         )
                         AsyncImage(
                             model = rememberPicModel(logoUrl),
@@ -1919,15 +2059,15 @@ private fun IntroCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 if (info.sourceName.isNotBlank()) {
-                    // 沉浸时白玻璃白字，普通模式保持主色样式
+                    // 沉浸时白玻璃白字，普通模式实心深色胶囊+强调色字
                     Row(
                         Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(
                                 if (immersiveCard) Color.White.copy(alpha = 0.15f)
-                                else scheme.primaryContainer.copy(alpha = 0.5f),
+                                else FluentColors.SurfaceHighest,
                             )
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1935,14 +2075,14 @@ private fun IntroCard(
                         Icon(
                             Icons.Rounded.Source,
                             contentDescription = null,
-                            tint = if (immersiveCard) Color.White else scheme.primary,
+                            tint = if (immersiveCard) Color.White else FluentColors.Accent,
                             modifier = Modifier.size(14.dp),
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
                             text = info.sourceName,
                             fontSize = 13.sp,
-                            color = if (immersiveCard) Color.White else scheme.primary,
+                            color = if (immersiveCard) Color.White else FluentColors.Accent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1962,11 +2102,12 @@ private fun IntroCard(
                     }
                 } else {
                     VodLinkText(
+                        modifier = Modifier.fillMaxWidth(),
                         text = summary.joinToString("\n"),
                         fontSize = 12.5.sp,
                         lineHeight = 17.sp,
-                        color = if (immersiveCard) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.9f) else scheme.outline,
-                        maxLines = 4,
+                        color = Color(0xFFD6DEE8),
+                        maxLines = if (hidePoster) 5 else 4,
                         style = if (immersiveCard) {
                             androidx.compose.ui.text.TextStyle(
                                 shadow = androidx.compose.ui.graphics.Shadow(
@@ -2139,16 +2280,18 @@ private fun SourceSelector(
             items(sources.size) { index ->
                 val source = sources[index]
                 val isSelected = index == selected
+                var chipFocused by remember { mutableStateOf(false) }
                 Row(
                     Modifier
+                        .onFocusChanged { chipFocused = it.isFocused }
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (isSelected) scheme.primaryContainer else Color.Transparent)
+                        .background(if (chipFocused) Color.White else FluentColors.Surface)
                         .border(
                             width = 1.2.dp,
-                            color = if (isSelected) scheme.primary
-                            else scheme.outlineVariant.copy(alpha = 0.55f),
+                            color = FluentColors.Line,
                             shape = RoundedCornerShape(16.dp),
                         )
+                        .tvFocusHighlight(RoundedCornerShape(16.dp), scaleAmount = 1f, outlineInset = 2.dp)
                         .clickable { onSelect(index) }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2157,7 +2300,7 @@ private fun SourceSelector(
                         text = source.flag.ifBlank { "线路${index + 1}" },
                         fontSize = 13.sp,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
+                        color = if (chipFocused) Color(0xFF141433) else if (isSelected) FluentColors.Accent else FluentColors.TextSub,
                     )
                     if (source.episodes.isEmpty()) {
                         Spacer(Modifier.width(4.dp))
@@ -2202,16 +2345,18 @@ private fun QualitySelector(
             items(qualities.size) { index ->
                 val quality = qualities[index]
                 val isSelected = index == selected
+                var chipFocused by remember { mutableStateOf(false) }
                 Row(
                     Modifier
+                        .onFocusChanged { chipFocused = it.isFocused }
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (isSelected) scheme.primaryContainer else Color.Transparent)
+                        .background(if (chipFocused) Color.White else FluentColors.Surface)
                         .border(
-                            width = if (isSelected) 1.6.dp else 1.dp,
-                            color = if (isSelected) scheme.primary
-                            else scheme.outlineVariant.copy(alpha = 0.55f),
+                            width = 1.dp,
+                            color = FluentColors.Line,
                             shape = RoundedCornerShape(16.dp),
                         )
+                        .tvFocusHighlight(RoundedCornerShape(16.dp), scaleAmount = 1f, outlineInset = 2.dp)
                         .clickable { onSelect(index) }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2220,7 +2365,7 @@ private fun QualitySelector(
                         text = quality.name,
                         fontSize = 13.sp,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
+                        color = if (chipFocused) Color(0xFF141433) else if (isSelected) FluentColors.Accent else FluentColors.TextSub,
                     )
                 }
             }
@@ -2297,6 +2442,33 @@ private class DetailScrollGate(
     }
 }
 
+/** TV 小图标钮：40dp 点击区，获焦统一白底深图标（全应用白焦点） */
+@Composable
+private fun TvFocusIconButton(
+    contentDescription: String?,
+    onClick: () -> Unit,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    content: (@Composable (Color) -> Unit)? = null,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .size(40.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(if (focused) Color.White else Color.Transparent)
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null, onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        val tint = if (focused) Color(0xFF141433) else FluentColors.TextSub
+        if (content != null) content(tint)
+        else if (icon != null) Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(22.dp))
+    }
+}
+
 @Composable
 private fun EpisodeHeader(
     current: Episode?,
@@ -2334,30 +2506,12 @@ private fun EpisodeHeader(
             )
             Spacer(Modifier.width(6.dp))
         }
-        IconButton(onClick = onToggleLayout) {
-            Icon(
-                imageVector = mode.icon(modern = false),
-                contentDescription = "切换为${nextMode.label}",
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp),
-            )
-        }
-        IconButton(onClick = onLocate) {
-            Icon(
-                Icons.Rounded.MyLocation,
-                contentDescription = "定位当前集",
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp),
-            )
-        }
-        IconButton(onClick = onToggleReversed) {
-            Icon(
-                imageVector = if (reversed) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
-                contentDescription = if (reversed) "切换为正序" else "切换为倒序",
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp),
-            )
-        }
+        TvFocusIconButton("切换为${nextMode.label}", onToggleLayout, icon = mode.icon(modern = false))
+        TvFocusIconButton("定位当前集", onLocate, icon = Icons.Rounded.MyLocation)
+        TvFocusIconButton(
+            if (reversed) "切换为正序" else "切换为倒序", onToggleReversed,
+            icon = if (reversed) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
+        )
     }
 }
 
@@ -2390,14 +2544,14 @@ private fun EpisodeRangeBar(
                 wallpaperActive -> wallpaperBase.copy(alpha = 0.12f)
                 immersive && selected -> Color.White.copy(alpha = 0.24f)
                 immersive -> Color.White.copy(alpha = 0.10f)
-                selected -> scheme.primaryContainer
-                else -> scheme.surfaceContainerHighest.copy(alpha = 0.45f)
+                selected -> Color(0xFF17394A)
+                else -> FluentColors.SurfaceHigh
             }
             val fg = when {
                 immersive -> if (selected) Color.White else Color.White.copy(alpha = 0.78f)
                 wallpaperActive -> scheme.onSurface
-                selected -> scheme.primary
-                else -> scheme.onSurfaceVariant
+                selected -> FluentColors.Accent
+                else -> FluentColors.TextSub
             }
             Box(
                 Modifier
@@ -2431,34 +2585,39 @@ private fun EpisodeCell(
     wallpaperActive: Boolean,
     wallpaperUseLightText: Boolean,
     onClick: () -> Unit,
+    cellHeight: Dp = if (compact) EpisodeCellHeight else 46.dp,
+    tvUi: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(8.dp)
     val wallpaperContrastBase = if (wallpaperUseLightText) Color.Black else Color.White
     // 长按看完整集名
     var fullName by remember { mutableStateOf<String?>(null) }
+    var cellFocused by remember { mutableStateOf(false) }
     fullName?.let { EpisodeNameOverlay("第 ${index + 1} 集", it) { fullName = null } }
     Box(
         Modifier
             .fillMaxWidth()
-            .height(if (compact) EpisodeCellHeight else 46.dp)
+            .height(cellHeight)
+            .onFocusChanged { cellFocused = it.isFocused }
             .clip(shape)
             .background(
                 when {
+                    cellFocused -> Color.White
                     wallpaperActive && selected -> wallpaperContrastBase.copy(alpha = 0.28f)
                     wallpaperActive -> wallpaperContrastBase.copy(alpha = 0.12f)
-                    selected -> scheme.primaryContainer
-                    else -> scheme.surfaceContainerHighest.copy(alpha = 0.45f)
+                    else -> FluentColors.SurfaceHigh
                 },
             )
             .then(
                 when {
                     wallpaperActive && selected -> Modifier.border(1.5.dp, scheme.onSurface.copy(alpha = 0.92f), shape)
                     wallpaperActive -> Modifier
-                    selected -> Modifier.border(1.2.dp, scheme.primary, shape)
                     else -> Modifier
                 },
             )
+            // 焦点只描边不缩放、内缩2dp：缩放会被网格相邻格裁掉只剩底线
+            .tvFocusHighlight(shape, scaleAmount = 1f, outlineInset = 2.dp)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = { fullName = episode.name.ifBlank { "第${index + 1}集" } },
@@ -2467,14 +2626,21 @@ private fun EpisodeCell(
     ) {
         Text(
             text = label,
-            fontSize = 13.sp,
+            fontSize = if (tvUi) 15.sp else 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (wallpaperActive) scheme.onSurface else if (selected) scheme.primary else scheme.onSurface,
+            color = if (cellFocused) Color(0xFF141433) else if (wallpaperActive) scheme.onSurface else if (selected) FluentColors.Accent else FluentColors.Text,
             lineHeight = 16.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
+        if (selected) {
+            // 正在播放只留右上小圆点+青色字，焦点白框唯一，不像双焦点
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(6.dp).size(7.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape).background(FluentColors.Accent),
+            )
+        }
     }
 }
 
@@ -2526,14 +2692,235 @@ internal fun stripHtml(raw: String): String {
         .trim()
 }
 
+/**
+ * TV 详情播放行（蜂蜜骨架）：播放/继续播放主钮 + 收藏 + 简介。
+ * 入口焦点落主钮，确认即播（调用方进全屏）；下键直达线路，焦点圈走 tvFocusHighlight。
+ */
+@Composable
+private fun TvDetailPlayRow(
+    state: DetailUiState,
+    isFavorite: Boolean,
+    onPlayPrimary: (Int) -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleSummary: () -> Unit,
+    playFocus: FocusRequester,
+    sourceFocus: FocusRequester,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val episodes = state.currentSource?.episodes.orEmpty()
+    val targetIndex = state.episodeIndex.coerceAtLeast(0)
+    val targetName = episodes.getOrNull(targetIndex)?.name.orEmpty()
+    val resume = state.episodeIndex > 0 || state.playingEpisodeIndex >= 0
+    val label = when {
+        episodes.isEmpty() -> "暂无可播剧集"
+        resume && targetName.isNotBlank() -> "继续播放 · $targetName"
+        targetName.isNotBlank() -> "播放 · $targetName"
+        else -> "播放"
+    }
+    var playFocused by remember { mutableStateOf(false) }
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .weight(1f, fill = false)
+                .onFocusChanged { playFocused = it.hasFocus }
+                .clip(RoundedCornerShape(999.dp))
+                .background(when { episodes.isEmpty() -> Color.White.copy(alpha = 0.08f); playFocused -> Color.White; else -> Color(0xFF28313F) })
+                .focusRequester(playFocus)
+                .focusProperties { down = sourceFocus }
+                // 单焦点指示：聚焦实心白胶囊即焦点，不再叠白描边双框
+                .clickable(enabled = episodes.isNotEmpty()) { onPlayPrimary(targetIndex) }
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = if (playFocused && episodes.isNotEmpty()) Color(0xFF141433) else Color.White,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                label,
+                color = if (playFocused && episodes.isNotEmpty()) Color(0xFF141433) else Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        TvDetailChip(if (isFavorite) "已收藏" else "收藏", onToggleFavorite)
+        Spacer(Modifier.width(8.dp))
+        TvDetailChip("简介", onToggleSummary)
+    }
+}
+
+@Composable
+private fun TvDetailChip(label: String, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .onFocusChanged { focused = it.hasFocus }
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (focused) Color.White else FluentColors.SurfaceHigh)
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null, onClick = onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+    ) {
+        Text(label, color = if (focused) Color(0xFF141433) else FluentColors.Text,
+            fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
 /** 播放器底部影片卡第二行：备注 / 导演 / 演员 */
+/**
+ * 详情海报图：TMDB 图优先、源站 pic 兜底，逐级失败自动换下一张；
+ * 全失败/加载中显示实心深色占位（图标+剧名），不再是透明空盒。
+ * 旧写法是剧名 Text 垫底 + 普通 AsyncImage 盖在上面：图一失败就是透明，
+ * 只剩剧名浮在黑盒里（真机截图左下海报区），且 TMDB 路径非空就遮住源站 pic、永不回退。
+ */
+@Composable
+private fun DetailPosterImage(
+    urls: List<String>,
+    title: String,
+    modifier: Modifier = Modifier,
+    displayWidthDp: Float = 196f,
+) {
+    var stage by remember(urls) { mutableIntStateOf(0) }
+    val current = urls.getOrNull(stage)
+    // 按显示尺寸×密度解码（再留 1.5 倍余量给面板缩放），不再固定 720 方图；
+    // 源图已升 w780，解码上限走大图通道放宽，单张约 600x900 不爆内存
+    val density = LocalDensity.current.density
+    val decodeW = (displayWidthDp * density * 1.5f).toInt().coerceIn(480, 900)
+    val decodeH = (decodeW * 3 / 2).coerceAtMost(1350)
+    Box(modifier.background(FluentColors.SurfaceHigh)) {
+        if (current == null) {
+            DetailPosterPlaceholder(title)
+        } else {
+            SubcomposeAsyncImage(
+                model = rememberPicModelLarge(current, decodeW, decodeH),
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                loading = { DetailPosterPlaceholder(title) },
+                error = {
+                    // 失败自动切下一候选（TMDB -> 源站 pic），切完显示占位
+                    LaunchedEffect(current) { stage += 1 }
+                    DetailPosterPlaceholder(title)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailPosterPlaceholder(title: String) {
+    Column(
+        Modifier.fillMaxSize().padding(14.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            Icons.Rounded.Movie,
+            contentDescription = null,
+            tint = FluentColors.TextSub,
+            modifier = Modifier.size(36.dp),
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            title,
+            color = FluentColors.Text,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
 /** 横屏左栏播放器下面的正在播：片名、当前集、线路与演职员，内容多时自己滚动 */
 @Composable
-private fun LandscapeNowPlaying(state: DetailUiState, immersive: Boolean, modifier: Modifier = Modifier) {
+private fun LandscapeNowPlaying(state: DetailUiState, immersive: Boolean, showPoster: Boolean = false, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val info = state.effectiveInfo ?: state.info ?: return
     val primary = if (immersive) Color.White else scheme.onSurface
     val secondary = if (immersive) Color.White.copy(alpha = 0.72f) else scheme.onSurfaceVariant
+    if (showPoster) {
+        // TV 左栏：小窗放大到约屏宽48%后，下方海报与正在播信息并排填满左栏，
+        // 不再一张海报居中、两边留空。片名在右栏信息卡也有，这里作左栏锚点。
+        val tmdbPoster = state.tmdb?.posterPath?.takeIf { it.isNotEmpty() }
+            ?.let { com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(it, "w780") }?.ifEmpty { null }
+        val posterUrls = listOfNotNull(tmdbPoster, info.pic.ifEmpty { null }).distinct()
+        BoxWithConstraints(
+            modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 16.dp),
+        ) {
+            // 海报宽按剩余高反推 2:3，上限 196dp；矮屏自动收窄不溢出
+            val posterWidth = minOf(196.dp, maxWidth * 0.42f, (maxHeight - 8.dp) * 2f / 3f)
+                .coerceAtLeast(96.dp)
+            Row(Modifier.fillMaxWidth()) {
+                Box(
+                    Modifier
+                        .width(posterWidth)
+                        .aspectRatio(2f / 3f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(FluentColors.Surface)
+                        .border(1.dp, FluentColors.Line, RoundedCornerShape(14.dp)),
+                ) {
+                    DetailPosterImage(
+                        urls = posterUrls,
+                        title = info.name,
+                        modifier = Modifier.fillMaxSize(),
+                        displayWidthDp = posterWidth.value,
+                    )
+                }
+                Column(
+                    Modifier.weight(1f).padding(start = 16.dp, top = 2.dp),
+                ) {
+                    Text(
+                        info.name,
+                        color = FluentColors.Text,
+                        fontSize = 19.sp, lineHeight = 25.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                    val episode = state.currentEpisode?.name.orEmpty()
+                    val line = listOfNotNull(
+                        episode.takeIf { it.isNotBlank() }?.let { "正在播放 $it" },
+                        state.currentSource?.flag?.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    if (line.isNotBlank()) Text(
+                        line, color = FluentColors.Accent, fontSize = 14.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                    val meta = detailMeta(state)
+                    if (meta.isNotBlank()) Text(
+                        meta, color = FluentColors.TextSub, fontSize = 13.sp, lineHeight = 19.sp,
+                        maxLines = 6, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                    val sub = listOfNotNull(
+                        info.year.takeIf { it > 0 }?.toString(),
+                        info.area.takeIf { it.isNotBlank() },
+                        info.type.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    if (sub.isNotBlank()) Text(
+                        sub, color = FluentColors.TextSub, fontSize = 13.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+            }
+        }
+        return
+    }
     Column(
         modifier
             .fillMaxWidth()
@@ -2607,7 +2994,7 @@ private fun AmbientBackground(url: String) {
                     alignment = Alignment.TopCenter,
                     modifier = Modifier
                         .fillMaxSize()
-                        .blur(24.dp)
+                        .then(if (isTvDevice()) Modifier else Modifier.blur(24.dp))
                         .graphicsLayer {
                             scaleX = 1.12f
                             scaleY = 1.12f

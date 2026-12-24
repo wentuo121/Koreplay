@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.plugins.manager.files
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.text.format.DateFormat
 import android.text.format.Formatter
@@ -657,9 +658,9 @@ private fun WelcomeText(onChooseFolder: () -> Unit, alignment: Alignment.Horizon
 @Composable
 private fun FolderIllustration() {
     val colors = MaterialTheme.colorScheme
-    val drift by rememberInfiniteTransition(label = "welcome").animateFloat(
+    val drift = if (isTvUi()) 0.5f else rememberInfiniteTransition(label = "welcome").animateFloat( // 流畅版 TV 不漂移
         0f, 1f, infiniteRepeatable(tween(2800, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "drift",
-    )
+    ).value
     Box(Modifier.size(width = 188.dp, height = 150.dp), contentAlignment = Alignment.Center) {
         FannedTile(FileKind.IMAGE, rotation = -14f, x = (-46).dp, y = (-10).dp)
         FannedTile(FileKind.VIDEO, rotation = 12f, x = 46.dp, y = (-14).dp)
@@ -729,9 +730,9 @@ private fun CenteredScroll(modifier: Modifier = Modifier, content: @Composable B
 
 @Composable
 private fun SkeletonList() {
-    val pulse by rememberInfiniteTransition(label = "skeleton").animateFloat(
+    val pulse = if (isTvUi()) 0.7f else rememberInfiniteTransition(label = "skeleton").animateFloat( // 流畅版 TV 骨架静态
         0.45f, 0.9f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse",
-    )
+    ).value
     val block = MaterialTheme.colorScheme.surfaceVariant
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp).graphicsLayer { alpha = pulse }) {
         repeat(8) { index ->

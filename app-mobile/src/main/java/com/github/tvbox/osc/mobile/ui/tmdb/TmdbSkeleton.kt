@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -48,8 +49,8 @@ fun TmdbShimmer(
     modifier: Modifier = Modifier,
     fillSize: Boolean = false,
 ) {
-    val transition = rememberInfiniteTransition(label = "tmdbShimmer")
-    val progress by transition.animateFloat(
+    // 流畅版 TV：骨架静态（每个骨架块一个无限动画太贵）
+    val progress = if (isTvUi()) 0.5f else rememberInfiniteTransition(label = "tmdbShimmer").animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -57,7 +58,7 @@ fun TmdbShimmer(
             repeatMode = RepeatMode.Restart,
         ),
         label = "tmdbShimmerProgress",
-    )
+    ).value
     val t = -0.4f + progress * 1.8f
     val stops = arrayOf(
         (t - 0.3f).coerceIn(0f, 1f) to baseColor,

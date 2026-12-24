@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.github.tvbox.osc.mobile.ui.theme.FluentColors
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import com.github.tvbox.osc.mobile.ui.theme.themedShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BrokenImage
@@ -30,6 +32,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -44,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 import com.github.tvbox.osc.mobile.data.VodItem
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.modern.ModernBannerCard
 import com.github.tvbox.osc.mobile.ui.modern.ModernCompactCard
@@ -129,7 +137,7 @@ fun PosterCard(
     val scheme = MaterialTheme.colorScheme
     val shape = if (oval) CircleShape else themedShape(8.dp)
     Column(
-        modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        modifier.tvFocusHighlight(shape).menuKeyLongPress(onLongClick).combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         Box(
             Modifier
@@ -140,37 +148,24 @@ fun PosterCard(
         ) {
             VodImage(item, Modifier.fillMaxSize())
             if (item.yearText.isNotBlank() || item.year > 0) {
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0x8A000000))
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                ) {
-                    Text(item.yearText.ifBlank { "${item.year}" }, color = Color.White, fontSize = 10.sp)
-                }
+                Text(
+                    item.yearText.ifBlank { "${item.year}" },
+                    color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.65f), blurRadius = 6f, offset = androidx.compose.ui.geometry.Offset(0f, 1f))),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp),
+                )
             }
             if (item.note.isNotBlank()) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(listOf(Color.Transparent, Color(0xDD000000))),
-                        )
-                        .padding(start = 6.dp, end = 6.dp, top = 12.dp, bottom = 4.dp),
-                ) {
-                    Text(
-                        text = item.note,
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                Text(
+                    text = item.note,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.65f), blurRadius = 6f, offset = androidx.compose.ui.geometry.Offset(0f, 1f))),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 8.dp),
+                )
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -178,7 +173,7 @@ fun PosterCard(
             text = item.name,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
-            color = scheme.onSurface,
+            color = if (isTvUi()) FluentColors.Text else scheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -199,26 +194,23 @@ fun BannerCard(
         return
     }
     val scheme = MaterialTheme.colorScheme
-    Column(modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
+    val shape = themedShape(12.dp)
+    Column(modifier.tvFocusHighlight(shape).menuKeyLongPress(onLongClick).combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(themedShape(12.dp))
+                .clip(shape)
                 .background(scheme.surfaceContainerHighest.copy(alpha = 0.35f)),
         ) {
             VodImage(item, Modifier.fillMaxSize())
             if (item.yearText.isNotBlank() || item.year > 0) {
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xA6000000))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Text(item.yearText.ifBlank { "${item.year}" }, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                }
+                Text(
+                    item.yearText.ifBlank { "${item.year}" },
+                    color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.65f), blurRadius = 6f, offset = androidx.compose.ui.geometry.Offset(0f, 1f))),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp),
+                )
             }
             if (item.note.isNotBlank()) {
                 Text(
@@ -242,7 +234,7 @@ fun BannerCard(
             text = item.name,
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
-            color = scheme.onSurface,
+            color = if (isTvUi()) FluentColors.Text else scheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 1.dp),
@@ -268,6 +260,7 @@ fun ListCard(
         modifier
             .fillMaxWidth()
             .padding(bottom = 12.dp)
+            .tvFocusHighlight(themedShape(12.dp))
             .clip(themedShape(12.dp))
             .background(scheme.surfaceContainer)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
@@ -288,7 +281,7 @@ fun ListCard(
                     text = item.name,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = scheme.onSurface,
+                    color = if (isTvUi()) FluentColors.Text else scheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -297,7 +290,7 @@ fun ListCard(
                     Text(
                         text = item.yearText.ifBlank { "${item.year}" },
                         fontSize = 12.sp,
-                        color = scheme.onSurfaceVariant,
+                        color = if (isTvUi()) FluentColors.TextSub else scheme.onSurfaceVariant,
                     )
                 }
                 if (item.note.isNotBlank()) {
@@ -305,7 +298,7 @@ fun ListCard(
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .background(scheme.primaryContainer.copy(alpha = 0.5f))
+                            .background(Color.White.copy(alpha = 0.16f))
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     ) {
                         Text(
@@ -339,6 +332,7 @@ fun CompactCard(
         modifier
             .fillMaxWidth()
             .padding(bottom = 10.dp)
+            .tvFocusHighlight(themedShape(12.dp))
             .clip(themedShape(12.dp))
             .background(scheme.surfaceContainerHigh)
             .border(0.8.dp, scheme.outlineVariant.copy(alpha = 0.45f), themedShape(12.dp))
@@ -360,7 +354,7 @@ fun CompactCard(
                     text = item.name,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurface,
+                    color = if (isTvUi()) FluentColors.Text else scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -370,7 +364,7 @@ fun CompactCard(
                     Text(
                         text = meta,
                         fontSize = 11.5.sp,
-                        color = scheme.onSurfaceVariant,
+                        color = if (isTvUi()) FluentColors.TextSub else scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -381,7 +375,7 @@ fun CompactCard(
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(scheme.primaryContainer.copy(alpha = 0.7f))
+                        .background(Color.White.copy(alpha = 0.16f))
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 ) {
                     Text(
@@ -416,8 +410,9 @@ fun TextListCard(
         modifier
             .fillMaxWidth()
             .padding(bottom = 8.dp)
+            .tvFocusHighlight(themedShape(12.dp))
             .clip(themedShape(12.dp))
-            .background(scheme.surfaceContainer.copy(alpha = 0.72f))
+            .background(Color.White.copy(alpha = 0.13f))
             .border(0.8.dp, scheme.outlineVariant.copy(alpha = 0.35f), themedShape(12.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 12.dp, vertical = 11.dp),
@@ -435,7 +430,7 @@ fun TextListCard(
                     text = item.name,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurface,
+                    color = if (isTvUi()) FluentColors.Text else scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -445,7 +440,7 @@ fun TextListCard(
                     Text(
                         text = meta,
                         fontSize = 11.5.sp,
-                        color = scheme.onSurfaceVariant,
+                        color = if (isTvUi()) FluentColors.TextSub else scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -457,7 +452,7 @@ fun TextListCard(
                     text = item.note,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = scheme.onSurfaceVariant,
+                    color = if (isTvUi()) FluentColors.TextSub else scheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.End,
@@ -485,6 +480,7 @@ fun LargeCard(
     Column(
         modifier
             .fillMaxWidth()
+            .tvFocusHighlight(themedShape(16.dp))
             .clip(themedShape(16.dp))
             .background(scheme.surfaceContainer)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
@@ -523,7 +519,7 @@ fun LargeCard(
                     text = item.name,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = scheme.onSurface,
+                    color = if (isTvUi()) FluentColors.Text else scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -532,7 +528,7 @@ fun LargeCard(
                     Text(
                         text = item.yearText.ifBlank { "${item.year}" },
                         fontSize = 12.sp,
-                        color = scheme.onSurfaceVariant,
+                        color = if (isTvUi()) FluentColors.TextSub else scheme.onSurfaceVariant,
                     )
                 }
             }
@@ -554,3 +550,9 @@ private fun metaLine(item: VodItem, separator: String = "  "): String {
     if (item.type.isNotBlank()) parts.add(item.type)
     return parts.joinToString(separator)
 }
+
+/** 菜单键 = 长按语义（海报卡菜单） */
+private fun Modifier.menuKeyLongPress(onLongClick: (() -> Unit)?): Modifier =
+    if (onLongClick == null) this else this.onPreviewKeyEvent { e ->
+        if (e.type == KeyEventType.KeyDown && e.key == Key.Menu) { onLongClick(); true } else false
+    }

@@ -2,6 +2,7 @@
 
 package com.github.tvbox.osc.mobile.ui.navigation
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -49,6 +50,7 @@ internal fun NavGlassSurface(
     modifier: Modifier = Modifier,
     segmented: Boolean = false,
 ) {
+    val tvUi = isTvUi()
     val tintAlpha = (1f - glass.transmission * (1f - glass.tintStrength)).coerceIn(0f, 1f)
     val tintColor = background.copy(alpha = tintAlpha)
     val radians = Math.toRadians(glass.lightAngle.toDouble())
@@ -80,7 +82,8 @@ internal fun NavGlassSurface(
             whitePoint(if (light) 0.04f else -0.08f)
         }
     }
-    val material = when (config.material) {
+    // 流畅版 TV：导航材质一律实心（默认液态玻璃要全屏 haze 捕获+折射着色，每帧压在所有屏上）
+    val material = if (tvUi) Modifier.background(background) else when (config.material) {
         NavMaterial.SOLID -> Modifier.background(background)
         NavMaterial.GRADIENT -> Modifier.drawWithCache {
             val gradient = directionalGradient(background, gradientEnd, config.gradientAngle, size.width, size.height)
@@ -109,7 +112,7 @@ internal fun NavGlassSurface(
         }
     }
     Box(
-        modifier.shadow((glass.shadow * 24f).dp, shape, clip = false,
+        modifier.shadow(if (tvUi) 0.dp else (glass.shadow * 24f).dp, shape, clip = false,
             ambientColor = Color.Black.copy(alpha = glass.shadow * 0.35f),
             spotColor = Color.Black.copy(alpha = glass.shadow * 0.55f))
             .clip(shape)
@@ -128,10 +131,10 @@ internal fun NavGlassSurface(
                 val bottomShade = Brush.verticalGradient(listOf(Color.Transparent,
                     Color.Black.copy(alpha = glass.innerShadow * 0.22f)))
                 val random = Random(7319)
-                val grains = if (glass.grain > 0f) List((size.width * size.height / 130f).toInt().coerceIn(24, 1000)) {
+                val grains = if (!tvUi && glass.grain > 0f) List((size.width * size.height / 130f).toInt().coerceIn(24, 1000)) {
                     Offset(random.nextFloat() * size.width, random.nextFloat() * size.height)
                 } else emptyList()
-                val dimensional = config.material == NavMaterial.LIQUID || config.material == NavMaterial.FROSTED
+                val dimensional = !tvUi && (config.material == NavMaterial.LIQUID || config.material == NavMaterial.FROSTED)
                 onDrawWithContent {
                     drawContent()
                     if (dimensional) {

@@ -83,8 +83,12 @@ internal class ShortDramaHomeViewModel : ViewModel() {
         val changed = force || !initialized || signature != sourceSignature || selected?.key.orEmpty() != mutable.value.sourceKey
         initialized = true
         sourceSignature = signature
-        mutable.update { it.copy(sources = sources, sourceKey = selected?.key.orEmpty(), sourceName = selected?.name.orEmpty(),
-            sourceStyle = selected?.key?.let(ShortDramaRepository::sourceStyle)) }
+        // 无变化不刷状态：原每次进短剧页都 copy 一份新 sources 列表，
+        // 整页（feed pager+剧场+历史）跟着重组一遍
+        if (changed) {
+            mutable.update { it.copy(sources = sources, sourceKey = selected?.key.orEmpty(), sourceName = selected?.name.orEmpty(),
+                sourceStyle = selected?.key?.let(ShortDramaRepository::sourceStyle)) }
+        }
         if (!changed) return
         loadTheater()
         refreshFeed()

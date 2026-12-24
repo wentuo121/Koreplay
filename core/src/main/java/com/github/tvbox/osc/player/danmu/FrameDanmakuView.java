@@ -90,6 +90,16 @@ public final class FrameDanmakuView extends FrameLayout {
         super(context, attrs);
         displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
         engine = new FrameDanmakuEngine(getResources().getDisplayMetrics().density, FrameConfig.fromSettings());
+        // TV 盒子照蜂蜜TV的路子：弹幕不占主线程，独立渲染线程出帧，
+        // 主线程只管焦点/控件；同屏上限调低，弱 GPU 不掉帧。
+        android.content.res.Configuration cfg = getResources().getConfiguration();
+        boolean tv = (cfg.uiMode & android.content.res.Configuration.UI_MODE_TYPE_MASK)
+                == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+                || (cfg.smallestScreenWidthDp >= 540 && cfg.screenWidthDp > cfg.screenHeightDp);
+        if (tv) {
+            threadedRendering = true;
+            engine.setMaxActive(96);
+        }
         installLayer();
     }
 

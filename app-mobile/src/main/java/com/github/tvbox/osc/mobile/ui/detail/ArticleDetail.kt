@@ -149,7 +149,7 @@ private fun ArticleBlockView(
                     .padding(bottom = 12.dp)
                     .aspectRatio(ratio)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(scheme.surfaceContainerHighest.copy(alpha = 0.5f))
+                    .background(Color.White.copy(alpha = 0.13f))
                     .clickable { onOpenImage(block.url, block.alt) },
             ) {
                 AsyncImage(

@@ -1,5 +1,9 @@
 package com.github.tvbox.osc.mobile.ui.home
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import com.github.tvbox.osc.mobile.ui.component.tvCenteredVerticalMove
+import com.github.tvbox.osc.mobile.ui.component.scrollItemCentered
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -55,8 +60,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -67,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import com.github.tvbox.osc.mobile.data.LocalScriptSourceStore
 import com.github.tvbox.osc.mobile.data.SiteFilter
@@ -110,7 +119,11 @@ fun SitePickerDialog(
 
     BaseThemeOverlay {
         val scheme = MaterialTheme.colorScheme
-        Dialog(onDismissRequest = onDismiss) {
+        // 固定窗口宽高 + 不走平台默认宽：弹出首帧就是最终尺寸，背景/面板不上下跳
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
             Surface(
                 color = scheme.surface,
                 shape = RoundedCornerShape(16.dp),
@@ -249,7 +262,7 @@ fun SitePickerDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(scheme.surfaceVariant.copy(alpha = 0.55f))
+                                .background(Color.White.copy(alpha = 0.10f))
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -437,8 +450,9 @@ private fun SiteQuickActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp)
             .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -459,20 +473,48 @@ private fun SiteList(
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val listState = rememberLazyListState()
-    LaunchedEffect(activeKey) {
-        val index = sites.indexOfFirst { it.key == activeKey }
-        if (index > 0) listState.scrollToItem(index - 1)
+    // 初始滚动位直接落在当前站源上一行：首帧即终位，不再先画顶部再 scrollToItem 跳一下；
+    // 焦点首帧后立刻落当前行（旧版等 200ms 再抢焦，列表二次滚动带出跳闪）
+    val initialIndex = remember { (sites.indexOfFirst { it.key == activeKey } - 1).coerceAtLeast(0) }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+    val activeFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        if (!runCatching { activeFocus.requestFocus() }.getOrDefault(false)) {
+            kotlinx.coroutines.delay(80)
+            runCatching { activeFocus.requestFocus() }
+        }
+    }
+    val rowRequesters = remember(sites.size) { List(sites.size) { androidx.compose.ui.focus.FocusRequester() } }
+    val listScope = rememberCoroutineScope()
+    var pendingIndex by remember { mutableStateOf(-1) }
+    fun moveList(from: Int, delta: Int): Boolean {
+        val base = if (pendingIndex >= 0) pendingIndex else from
+        val target = (base + delta).coerceIn(0, sites.lastIndex)
+        if (target == base) return true
+        pendingIndex = target
+        listScope.launch {
+            listState.scrollItemCentered(target)
+            val req = if (sites[target].key == activeKey) activeFocus else rowRequesters[target]
+            if (!runCatching { req.requestFocus() }.getOrDefault(false)) {
+                kotlinx.coroutines.delay(60)
+                runCatching { req.requestFocus() }
+            }
+        }
+        return true
     }
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-        items(sites, key = { it.key }) { site ->
+        itemsIndexed(sites, key = { _, it -> it.key }) { index, site ->
             val selected = site.key == activeKey
             Row(
                 Modifier
                     .fillMaxWidth()
                     .height(60.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (selected) scheme.primaryContainer.copy(alpha = 0.5f) else Color.Transparent)
+                    .focusRequester(if (selected) activeFocus else rowRequesters[index])
+                    .tvCenteredVerticalMove { delta -> moveList(index, delta) }
+                    .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
                     .combinedClickable(
                         onClick = { onPick(site.key) },
                         onLongClick = if (canManage) {
@@ -541,27 +583,54 @@ private fun SiteGrid(
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val gridState = rememberLazyGridState()
-    LaunchedEffect(activeKey) {
-        val index = sites.indexOfFirst { it.key == activeKey }
-        if (index > 1) gridState.scrollToItem(index - 1)
+    val initialIndex = remember { (sites.indexOfFirst { it.key == activeKey } - 1).coerceAtLeast(0) }
+    val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = initialIndex)
+    val activeFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        if (!runCatching { activeFocus.requestFocus() }.getOrDefault(false)) {
+            kotlinx.coroutines.delay(80)
+            runCatching { activeFocus.requestFocus() }
+        }
+    }
+    val gridColumns = if (com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape) 3 else 2
+    val cellRequesters = remember(sites.size) { List(sites.size) { androidx.compose.ui.focus.FocusRequester() } }
+    val gridScope = rememberCoroutineScope()
+    var gridPendingIndex by remember { mutableStateOf(-1) }
+    fun moveGrid(from: Int, delta: Int): Boolean {
+        val base = if (gridPendingIndex >= 0) gridPendingIndex else from
+        val target = (base + delta * gridColumns).coerceIn(0, sites.lastIndex)
+        if (target == base) return true
+        gridPendingIndex = target
+        gridScope.launch {
+            gridState.scrollItemCentered(target)
+            val req = if (sites[target].key == activeKey) activeFocus else cellRequesters[target]
+            if (!runCatching { req.requestFocus() }.getOrDefault(false)) {
+                kotlinx.coroutines.delay(60)
+                runCatching { req.requestFocus() }
+            }
+        }
+        return true
     }
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Fixed(if (com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape) 3 else 2),
+        columns = GridCells.Fixed(gridColumns),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(0.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        gridItems(sites, key = { it.key }) { site ->
+        gridItemsIndexed(sites, key = { _, it -> it.key }) { index, site ->
             val selected = site.key == activeKey
             Row(
                 Modifier
                     .fillMaxWidth()
                     .height(60.dp)
+                    .focusRequester(if (selected) activeFocus else cellRequesters[index])
+                    .tvCenteredVerticalMove { delta -> moveGrid(index, delta) }
+                    .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (selected) scheme.primaryContainer.copy(alpha = 0.7f) else scheme.surfaceVariant.copy(alpha = 0.3f))
+                    .background(if (selected) Color.White.copy(alpha = 0.16f) else scheme.surfaceVariant.copy(alpha = 0.3f))
                     .border(
                         width = if (selected) 2.dp else 1.dp,
                         color = if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.1f),
@@ -621,18 +690,14 @@ private fun ManageableSiteList(
     onRequestDelete: (SiteItem) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val listState = rememberLazyListState()
+    val initialIndex = remember { (sites.indexOfFirst { it.key == activeKey } - 1).coerceAtLeast(0) }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
     val reorderState = rememberReorderableLazyListState(
         listState = listState,
         items = sites,
         keyOf = { it.key },
         onCommit = { reordered -> onReorder(reordered.map { it.key }) },
     )
-    LaunchedEffect(Unit) {
-        val index = sites.indexOfFirst { it.key == activeKey }
-        if (index > 0) listState.scrollToItem(index - 1)
-    }
-
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -660,7 +725,7 @@ private fun ManageableSiteList(
                     .background(
                         when {
                             dragging -> scheme.surfaceContainerHighest
-                            selected -> scheme.primaryContainer.copy(alpha = 0.55f)
+                            selected -> Color.White.copy(alpha = 0.16f)
                             else -> scheme.surfaceVariant.copy(alpha = 0.35f)
                         },
                     )
@@ -767,7 +832,7 @@ private fun TagChip(text: String, selected: Boolean, onClick: () -> Unit) {
         Modifier
             .height(36.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) scheme.primaryContainer else scheme.surfaceVariant.copy(alpha = 0.5f))
+            .background(if (selected) scheme.primaryContainer else Color.White.copy(alpha = 0.10f))
             .then(
                 if (selected) Modifier.border(1.5.dp, scheme.primary, RoundedCornerShape(16.dp)) else Modifier,
             )

@@ -497,7 +497,7 @@ private fun FilterChip(label: String, count: Int, selected: Boolean, onClick: ()
     ) {
         Text(label, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = if (selected) scheme.surface else scheme.onSurface)
         Spacer(Modifier.width(5.dp))
-        Text("$count", fontSize = 12.sp, color = if (selected) scheme.surface.copy(alpha = 0.7f) else scheme.onSurfaceVariant)
+        Text("$count", fontSize = 12.sp, color = if (selected) Color(0xFF23233F).copy(alpha = 0.92f) else scheme.onSurfaceVariant)
     }
 }
 

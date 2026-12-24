@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import androidx.compose.ui.graphics.Color
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,12 +61,13 @@ fun LocalConfigReadMode(
         ) {
             listOf(LocalConfigImporter.Mode.LINK to "关联原文件", LocalConfigImporter.Mode.COPY to "导入副本").forEach { (option, label) ->
                 val selected = mode == option
-                val color = (if (selected) scheme.primary else scheme.onSurfaceVariant).copy(alpha = if (enabled) 1f else 0.4f)
+                val color = (if (selected) Color.White else scheme.onSurfaceVariant).copy(alpha = if (enabled) 1f else 0.4f)
                 Row(
                     Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
+                        .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) scheme.primary.copy(alpha = 0.10f) else scheme.surfaceContainerLow)
-                        .border(1.dp, if (selected) scheme.primary.copy(alpha = 0.6f) else scheme.outlineVariant, RoundedCornerShape(12.dp))
+                        .background(if (selected) Color.White.copy(alpha = 0.10f) else scheme.surfaceContainerLow)
+                        .border(1.dp, if (selected) Color.White.copy(alpha = 0.35f) else scheme.outlineVariant, RoundedCornerShape(12.dp))
                         .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = { onModeChange(option) })
                         .padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,

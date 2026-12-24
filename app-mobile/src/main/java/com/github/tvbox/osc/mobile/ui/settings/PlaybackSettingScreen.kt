@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import androidx.compose.ui.graphics.Color
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -525,9 +527,10 @@ private fun RenderCard(
     val shape = RoundedCornerShape(12.dp)
     Column(
         modifier
+            .tvFocusHighlight(shape, scaleAmount = 1f)
             .clip(shape)
-            .background(if (selected) accent.copy(alpha = 0.14f) else settingsIdleFill())
-            .border(if (selected) 1.5.dp else 1.dp, if (selected) accent else settingsBorder(), shape)
+            .background(if (selected) Color.White.copy(alpha = 0.10f) else settingsIdleFill())
+            .border(1.dp, if (selected) Color.White.copy(alpha = 0.35f) else settingsBorder(), shape)
             .clickable {
                 if (!selected) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
@@ -539,7 +542,7 @@ private fun RenderCard(
                 title,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (selected) accent else scheme.onSurface,
+                color = scheme.onSurface,
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )

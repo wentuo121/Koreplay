@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.danmaku
 
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.widget.Toast
@@ -65,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.ui.component.ColorPickerDialog
+import com.github.tvbox.osc.mobile.ui.player.tvFrostedDialogContainer
+import com.github.tvbox.osc.mobile.ui.player.tvFrostedDialogModifier
 import com.github.tvbox.osc.player.danmu.DanmuStyle
 import com.github.tvbox.osc.util.DanmuHelper
 import kotlinx.coroutines.launch
@@ -208,9 +211,10 @@ private fun ModeCell(label: String, selected: Boolean, swatch: Brush, modifier: 
     val shape = RoundedCornerShape(10.dp)
     Row(
         modifier
+            .tvFocusHighlight(shape, scaleAmount = 1f)
             .clip(shape)
-            .background(if (selected) accent.copy(alpha = 0.12f) else com.github.tvbox.osc.mobile.ui.settings.settingsIdleFill())
-            .border(1.dp, if (selected) accent.copy(alpha = 0.6f) else scheme.outlineVariant.copy(alpha = 0.6f), shape)
+            .background(if (selected) Color.White.copy(alpha = 0.12f) else com.github.tvbox.osc.mobile.ui.settings.settingsIdleFill())
+            .border(1.dp, if (selected) Color.White.copy(alpha = 0.35f) else scheme.outlineVariant.copy(alpha = 0.6f), shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -228,7 +232,7 @@ private fun ModeCell(label: String, selected: Boolean, swatch: Brush, modifier: 
             label,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) accent else scheme.onSurfaceVariant,
+            color = if (selected) Color.White else scheme.onSurfaceVariant,
             maxLines = 1,
         )
     }
@@ -528,7 +532,8 @@ fun DanmakuStyleEditor(state: DanmakuStyleState, modifier: Modifier = Modifier, 
         val scheme = MaterialTheme.colorScheme
         AlertDialog(
             onDismissRequest = { deleteFont = null },
-            containerColor = scheme.surface,
+            modifier = tvFrostedDialogModifier(),
+            containerColor = tvFrostedDialogContainer() ?: scheme.surface,
             title = { Text("删除字体", color = scheme.onSurface) },
             text = { Text("删除「${font.name}」？正在使用时会改回系统默认字体。", color = scheme.onSurfaceVariant) },
             confirmButton = {
@@ -586,7 +591,8 @@ private fun GradientEditorDialog(
     val scheme = MaterialTheme.colorScheme
         AlertDialog(
             onDismissRequest = onDismiss,
-            containerColor = scheme.surface,
+            modifier = tvFrostedDialogModifier(),
+            containerColor = tvFrostedDialogContainer() ?: scheme.surface,
             title = { Text(if (isNew) "添加渐变" else "编辑渐变", color = scheme.onSurface) },
             text = {
                 Column {
@@ -731,10 +737,10 @@ private fun SmallChip(label: String, selected: Boolean, onClick: () -> Unit) {
         color = if (selected) accent else scheme.onSurfaceVariant,
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) accent.copy(alpha = 0.12f) else Color.Transparent)
+            .background(if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent)
             .border(
                 1.dp,
-                if (selected) accent.copy(alpha = 0.5f) else scheme.outlineVariant.copy(alpha = 0.6f),
+                if (selected) Color.White.copy(alpha = 0.35f) else scheme.outlineVariant.copy(alpha = 0.6f),
                 RoundedCornerShape(999.dp),
             )
             .clickable(onClick = onClick)
@@ -795,7 +801,7 @@ private fun FontRow(font: DanmakuFont, selected: Boolean, onClick: () -> Unit, o
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) accent.copy(alpha = 0.10f) else Color.Transparent)
+            .background(if (selected) Color.White.copy(alpha = 0.10f) else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

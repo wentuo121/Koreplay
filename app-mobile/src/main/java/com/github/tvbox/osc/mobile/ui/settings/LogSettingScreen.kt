@@ -13,6 +13,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +67,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -76,6 +91,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.util.DiagnosticLogger
 import org.json.JSONArray
 import org.json.JSONObject
@@ -318,6 +334,7 @@ private fun LogListPane(
             } else {
                 crashFiles.forEachIndexed { index, file ->
                     SelectableLogRow(
+                        autoFocus = selected == file || (selected == null && index == 0),
                         title = "崩溃于 ${RowTimeFormat.format(Date(file.lastModified))}",
                         subtitle = file.name,
                         value = formatBytes(file.size),
@@ -346,6 +363,7 @@ private fun LogListPane(
             )
             runtimeFiles.forEachIndexed { index, file ->
                 SelectableLogRow(
+                    autoFocus = selected == file || (selected == null && crashFiles.isEmpty() && index == 0),
                     title = "运行日志",
                     subtitle = "最近写入 ${RowTimeFormat.format(Date(file.lastModified))}",
                     value = formatBytes(file.size),
@@ -436,6 +454,7 @@ private fun LogStatusCallout(crashCount: Int, totalBytes: Long) {
 /** 可选中的列表行：选中态左侧有强调色色条、标题变色，与详情栏的焦点呼应 */
 @Composable
 private fun SelectableLogRow(
+    autoFocus: Boolean = false,
     title: String,
     subtitle: String,
     value: String,
@@ -447,10 +466,18 @@ private fun SelectableLogRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val accent = settingsAccent()
+    // TV 初始焦点落左栏选中项（没选中时落第一条），只在宽屏分栏时抢焦点，手机触摸不受影响
+    val focusRequester = remember { FocusRequester() }
+    val wide = settingsWide()
+    LaunchedEffect(autoFocus, wide) {
+        if (autoFocus && wide) runCatching { focusRequester.requestFocus() }
+    }
     Row(
         Modifier
             .fillMaxWidth()
-            .background(if (selected) accent.copy(alpha = 0.09f) else Color.Transparent)
+            .background(if (selected) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+            .focusRequester(focusRequester)
+            .tvFocusHighlight(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(start = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -460,7 +487,7 @@ private fun SelectableLogRow(
                 .width(3.dp)
                 .height(28.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(if (selected) accent else Color.Transparent),
+                .background(if (selected) Color.White.copy(alpha = 0.55f) else Color.Transparent),
         )
         Spacer(Modifier.width(11.dp))
         SettingsIconTile(icon, iconColor)
@@ -475,7 +502,7 @@ private fun SelectableLogRow(
                         title,
                         fontSize = 15.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) accent else scheme.onSurface,
+                        color = scheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -534,6 +561,68 @@ private fun LogDetailContent(
     query: String,
     onQueryChange: (String) -> Unit,
 ) {
+    if (settingsWide()) {
+        // 宽屏右栏在 SettingsPage 里是外层滚动列，遥控焦点进不去就翻不了堆栈。
+        // 这里给详情自己的滚动视口：容器可聚焦，上下键按页滚动；
+        // 滚到顶/底再按上下不消费事件，焦点自然落到顶栏/底部操作条，左右键回左栏。
+        val scrollState = rememberScrollState()
+        LaunchedEffect(file) { scrollState.scrollTo(0) }
+        val scope = rememberCoroutineScope()
+        val density = LocalDensity.current
+        val viewport = (LocalConfiguration.current.screenHeightDp - 164).dp.coerceAtLeast(280.dp)
+        val pagePx = with(density) { (viewport * 0.8f).toPx() }
+        var focused by remember { mutableStateOf(false) }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .height(viewport)
+                .onFocusChanged { focused = it.isFocused }
+                .border(
+                    if (focused) 3.dp else 0.dp,
+                    if (focused) Color.White else Color.Transparent,
+                    RoundedCornerShape(16.dp),
+                )
+                .onPreviewKeyEvent { event ->
+                    // 只在容器本身聚焦时接管上下键；焦点在内部输入框/展开钮时照常移焦点
+                    if (!focused || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (event.key) {
+                        Key.DirectionDown, Key.PageDown -> {
+                            if (scrollState.value >= scrollState.maxValue) false
+                            else {
+                                scope.launch { scrollState.animateScrollBy(pagePx) }
+                                true
+                            }
+                        }
+                        Key.DirectionUp, Key.PageUp -> {
+                            if (scrollState.value <= 0) false
+                            else {
+                                scope.launch { scrollState.animateScrollBy(-pagePx) }
+                                true
+                            }
+                        }
+                        else -> false
+                    }
+                }
+                .focusable()
+                .verticalScroll(scrollState)
+                .padding(end = 4.dp),
+        ) {
+            LogDetailBody(file, rawText, query, onQueryChange)
+        }
+        return
+    }
+    Column(Modifier.fillMaxWidth()) {
+        LogDetailBody(file, rawText, query, onQueryChange)
+    }
+}
+
+@Composable
+private fun LogDetailBody(
+    file: DiagnosticLogger.LogFile,
+    rawText: String?,
+    query: String,
+    onQueryChange: (String) -> Unit,
+) {
     Column(Modifier.fillMaxWidth()) {
         DetailHeaderCard(file)
         when {
@@ -562,7 +651,7 @@ private fun LogDetailContent(
                     placeholder = "按关键词筛选，例如接口域名或源名称",
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = if (query.isNotEmpty()) {
-                        { Icon(Icons.Rounded.Close, contentDescription = "清除筛选", modifier = Modifier.clickable { onQueryChange("") }) }
+                        { Icon(Icons.Rounded.Close, contentDescription = "清除筛选", modifier = Modifier.tvFocusHighlight(CircleShape).clickable { onQueryChange("") }) }
                     } else null,
                 )
                 if (query.isNotEmpty()) {
@@ -578,10 +667,20 @@ private fun LogDetailContent(
                 if (filtered.isEmpty()) {
                     SettingsEmpty(icon = Icons.Rounded.Search, title = "没有匹配的内容", detail = "换个关键词再试试")
                 } else {
-                    val entries = remember(filtered) { filtered.map(::parseRuntimeEntry) }
+                    // 重复日志行很多，key必须带序号否则Compose抛duplicate key闪退；
+                    // 全量逐条组合也卡，只渲染最近200条
+                    val entries = remember(filtered) { filtered.takeLast(200).map(::parseRuntimeEntry) }
+                    if (filtered.size > entries.size) {
+                        Text(
+                            "只显示最近 ${entries.size} 条（共 ${filtered.size} 条），可用关键词筛选定位",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+                        )
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        entries.forEach { entry ->
-                            key(entry.raw) { RuntimeEntryRow(entry, query) }
+                        entries.forEachIndexed { index, entry ->
+                            key(index, entry.raw) { RuntimeEntryRow(entry, query) }
                         }
                     }
                 }
@@ -763,6 +862,7 @@ private fun RuntimeEntryRow(entry: RuntimeEntry, query: String) {
                 fontWeight = FontWeight.Medium,
                 color = settingsAccent(),
                 modifier = Modifier
+                    .tvFocusHighlight(RoundedCornerShape(6.dp))
                     .clip(RoundedCornerShape(6.dp))
                     .clickable { expanded = !expanded }
                     .padding(vertical = 2.dp),

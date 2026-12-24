@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.testTag
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.Episode
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.mobile.data.EpisodeMeta
 import com.github.tvbox.osc.mobile.data.EpisodeDisplayMode
 import com.github.tvbox.osc.mobile.data.PlaySource
@@ -201,34 +203,37 @@ internal fun ModernEpisodeHeader(
 internal fun ModernEpisodeCell(
     episode: Episode, index: Int, label: String, selected: Boolean, compact: Boolean,
     playing: () -> Boolean, onClick: () -> Unit,
+    cellHeight: androidx.compose.ui.unit.Dp = if (compact) 38.dp else 46.dp,
 ) {
     val palette = modernPalette()
     val shape = RoundedCornerShape(10.dp)
     // 长按看完整集名
     var fullName by remember { mutableStateOf<String?>(null) }
+    var cellFocused by remember { mutableStateOf(false) }
     fullName?.let { EpisodeNameOverlay("第 ${index + 1} 集", it) { fullName = null } }
     Row(
         Modifier
             .fillMaxWidth()
-            .height(if (compact) 38.dp else 46.dp)
+            .height(cellHeight)
+            .onFocusChanged { cellFocused = it.isFocused }
             .modernClick(
                 pressed = 0.94f,
                 onLongClick = { fullName = episode.name.ifBlank { "第${index + 1}集" } },
                 onClick = onClick,
             )
             .clip(shape)
-            .background(if (selected) palette.accent else palette.fill)
+            .background(if (cellFocused) Color.White else palette.fill)
             .padding(horizontal = if (compact) 6.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (compact) Arrangement.Center else Arrangement.Start,
     ) {
         if (selected && compact) {
-            EqualizerBars(palette.onAccent, playing = playing())
+            EqualizerBars(palette.accent, playing = playing())
             Spacer(Modifier.width(5.dp))
         }
         Text(
             label,
-            color = if (selected) palette.onAccent else palette.label,
+            color = if (cellFocused) Color(0xFF141433) else if (selected) palette.accent else palette.label,
             fontSize = 13.5.sp,
             lineHeight = 16.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
@@ -238,7 +243,7 @@ internal fun ModernEpisodeCell(
             modifier = (if (compact) Modifier else Modifier.weight(1f))
                 .then(if (selected && !compact) Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 30.dp) else Modifier),
         )
-        if (selected && !compact) EqualizerBars(palette.onAccent, playing = playing())
+        if (selected && !compact) EqualizerBars(palette.accent, playing = playing())
     }
 }
 

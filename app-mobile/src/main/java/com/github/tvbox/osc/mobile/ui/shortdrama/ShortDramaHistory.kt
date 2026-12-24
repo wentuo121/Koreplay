@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
 import androidx.compose.foundation.background
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -73,7 +74,7 @@ internal fun DramaHistory(bottomInset: Dp, onItem: (DramaItem, Boolean) -> Unit)
                 }
             }
             val current = pager.currentPage
-            if (pages[current].isNotEmpty()) Row(Modifier.clip(CircleShape).clickable { clear = current }.padding(horizontal = 10.dp, vertical = 6.dp),
+            if (pages[current].isNotEmpty()) Row(Modifier.clip(CircleShape).tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { clear = current }.padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.DeleteSweep, null, Modifier.size(16.dp), tint = palette.secondary)
                 Spacer(Modifier.width(3.dp)); Text("清空", fontSize = 13.sp, color = palette.secondary)
@@ -174,7 +175,7 @@ private fun DramaHistoryRow(row: DramaProgress, page: Int, palette: DramaPalette
                     onDragEnd = { if (drag < -threshold) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); delete() }; drag = 0f },
                     onDragCancel = { drag = 0f },
                 )
-            }.clickable(onClick = onClick).padding(horizontal = if (palette.wallpaper) 10.dp else 0.dp, vertical = 8.dp),
+            }.tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onClick).padding(horizontal = if (palette.wallpaper) 10.dp else 0.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(if (page == 1) 116.dp else 70.dp).aspectRatio(if (page == 1) 1.4f else .72f).clip(RoundedCornerShape(8.dp))) {
                 DramaPoster(row.item, Modifier.fillMaxSize())

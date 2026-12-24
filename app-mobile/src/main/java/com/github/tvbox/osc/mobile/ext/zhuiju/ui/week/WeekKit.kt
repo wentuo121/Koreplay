@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ext.zhuiju.ui.week
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -215,7 +216,7 @@ internal fun MonthCalendar(
         modifier
             .fillMaxWidth()
             .weekCard(c, RoundedCornerShape(24.dp))
-            .animateContentSize()
+            .then(if (isTvUi()) Modifier else Modifier.animateContentSize()) // 流畅版 TV 月历展开不做尺寸动画
             .padding(start = 12.dp, end = 12.dp, top = if (compact) 10.dp else 14.dp, bottom = if (onToggle != null) 0.dp else if (compact) 10.dp else 14.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = if (compact) 4.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {

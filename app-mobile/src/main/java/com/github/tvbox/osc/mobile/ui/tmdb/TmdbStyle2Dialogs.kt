@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
 import androidx.compose.foundation.background
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -119,7 +120,7 @@ private fun Style2DialogFrame(
 
 @Composable
 private fun Style2DialogClose(onDismiss: () -> Unit) {
-    Box(Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = .10f)).clickable(onClick = onDismiss),
+    Box(Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = .10f)).tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onDismiss),
         contentAlignment = Alignment.Center) {
         Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = .80f), modifier = Modifier.size(16.dp))
     }
@@ -343,7 +344,7 @@ private fun PersonPanel(
 
 @Composable
 private fun PersonWorkCard(item: TmdbPersonCreditEntry, onClick: () -> Unit) {
-    Column(Modifier.width(82.dp).clickable(onClick = onClick)) {
+    Column(Modifier.width(82.dp).tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onClick)) {
         Box(Modifier.size(width = 82.dp, height = 120.dp).clip(RoundedCornerShape(12.dp)).background(Style2DialogTile),
             contentAlignment = Alignment.Center) {
             val url = TmdbApi.getImageUrl(item.posterPath, "w185")

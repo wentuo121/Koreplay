@@ -30,6 +30,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -103,8 +109,8 @@ data class ZhuijuStyle(
         fun of(dark: Boolean, scheme: ColorScheme): ZhuijuStyle =
             if (dark) immersive(accent = Color(0xFF8AD6FF)) else ZhuijuStyle(
                 dark = false,
-                panel = scheme.surfaceContainerHighest.copy(alpha = 0.55f),
-                panelStrong = scheme.surfaceContainerHighest.copy(alpha = 0.9f),
+                panel = Color.White.copy(alpha = 0.13f),
+                panelStrong = Color.White.copy(alpha = 0.13f),
                 hairline = scheme.outlineVariant.copy(alpha = 0.6f),
                 divider = scheme.outlineVariant.copy(alpha = 0.4f),
                 textPrimary = scheme.onSurface,
@@ -173,7 +179,21 @@ fun rememberStill(follow: ZhuijuFollow, season: Int, number: Int): State<String>
 /** 点击 + 长按 */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.zhuijuClickable(onClick: () -> Unit, onLongClick: (() -> Unit)? = null): Modifier =
-    combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    this
+        .tvFocusHighlight(
+            androidx.compose.foundation.shape.RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 1.dp,
+        )
+        .onPreviewKeyEvent { e ->
+            // 菜单键 = 长按语义（卡片菜单/收藏删除等）
+            if (e.type == KeyEventType.KeyDown && e.key == Key.Menu && onLongClick != null) {
+                onLongClick(); true
+            } else false
+        }
+        .combinedClickable(
+            interactionSource = androidx.compose.foundation.interaction.MutableInteractionSource(),
+            indication = null,
+            onClick = onClick, onLongClick = onLongClick,
+        )
 
 /** 黑白单色胶囊主按钮；[filled] = false 时是描边次按钮 */
 @Composable

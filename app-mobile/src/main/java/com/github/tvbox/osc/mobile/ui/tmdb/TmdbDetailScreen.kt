@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -95,6 +96,7 @@ import com.github.tvbox.osc.mobile.tmdb.TmdbItem
 import com.github.tvbox.osc.mobile.tmdb.TmdbSeasonSummary
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import com.github.tvbox.osc.mobile.ui.image.rememberPicModelLarge
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.github.tvbox.osc.mobile.ui.trailer.ImdbTrailerPlayer
 
@@ -291,8 +293,10 @@ internal fun TmdbDetailScreen(
             Box(Modifier.fillMaxWidth().height(expandedHeight)) {
                 if (heroUrl.isNotEmpty()) {
                     Crossfade(targetState = heroUrl, animationSpec = tween(420), label = "hero") { url ->
+                        val heroDensity = androidx.compose.ui.platform.LocalDensity.current.density
+                        val heroW = (screenW.value * heroDensity).toInt().coerceIn(720, 1600)
                         AsyncImage(
-                            model = rememberPicModel(url),
+                            model = rememberPicModelLarge(url, heroW, (expandedHeight.value * heroDensity).toInt().coerceIn(720, 1600)),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             alignment = Alignment.TopCenter,
@@ -532,7 +536,7 @@ private fun TopBar(
                 Modifier
                     .fillMaxWidth()
                     .height(52.dp)
-                    .blur(18.dp)
+                    .then(if (isTvUi()) Modifier else Modifier.blur(18.dp)) // 流畅版 TV 顶栏不模糊
                     .background(
                         Brush.verticalGradient(
                             0f to Color.Black.copy(alpha = 0.24f),

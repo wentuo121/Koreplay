@@ -29,6 +29,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.border
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -104,8 +113,21 @@ fun DisclaimerGate(onAccept: () -> Unit, onDecline: () -> Unit) {
 @Composable
 private fun GateButtons(onAccept: () -> Unit, onDecline: () -> Unit, stacked: Boolean) {
     val scheme = MaterialTheme.colorScheme
+    // 首启遥控：焦点先落「同意并继续」，聚焦描边看得清
+    val acceptFocus = remember { FocusRequester() }
+    var acceptFocused by remember { mutableStateOf(false) }
+    var declineFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(120)
+        runCatching { acceptFocus.requestFocus() }
+    }
     val accept: @Composable (Modifier) -> Unit = { m ->
-        Button(onClick = onAccept, shape = RoundedCornerShape(16.dp), modifier = m.height(52.dp)) {
+        Button(
+            onClick = onAccept, shape = RoundedCornerShape(16.dp),
+            modifier = m.height(52.dp).focusRequester(acceptFocus)
+                .onFocusChanged { acceptFocused = it.isFocused }
+                .then(if (acceptFocused) Modifier.border(3.dp, scheme.primary, RoundedCornerShape(16.dp)) else Modifier),
+        ) {
             Text("同意并继续", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
     }
@@ -115,7 +137,9 @@ private fun GateButtons(onAccept: () -> Unit, onDecline: () -> Unit, stacked: Bo
             shape = RoundedCornerShape(16.dp),
             border = BorderStroke(1.dp, scheme.outlineVariant),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.onSurface),
-            modifier = m.height(52.dp),
+            modifier = m.height(52.dp)
+                .onFocusChanged { declineFocused = it.isFocused }
+                .then(if (declineFocused) Modifier.border(3.dp, scheme.primary, RoundedCornerShape(16.dp)) else Modifier),
         ) { Text("不同意并退出", fontSize = 15.sp, fontWeight = FontWeight.Medium) }
     }
     if (stacked) {

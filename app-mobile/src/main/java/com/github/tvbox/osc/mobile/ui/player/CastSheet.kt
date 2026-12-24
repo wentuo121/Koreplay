@@ -32,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -134,7 +135,7 @@ internal fun CastSheetContent(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(scheme.surfaceContainerHighest.copy(alpha = 0.5f))
+                .background(Color.White.copy(alpha = 0.13f))
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             Text(
@@ -159,7 +160,7 @@ internal fun CastSheetContent(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(scheme.primaryContainer.copy(alpha = 0.6f))
+                    .background(Color.White.copy(alpha = 0.16f))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

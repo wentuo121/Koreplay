@@ -55,6 +55,7 @@ private val PosterH = 142.dp
  */
 @Composable
 internal fun ModernIntroCard(
+    hidePoster: Boolean = false,
     info: DetailInfo,
     tmdb: DetailTmdbInfo?,
     loading: Boolean,
@@ -70,12 +71,12 @@ internal fun ModernIntroCard(
         ?: info.pic.ifEmpty { null }
     val logo = tmdb?.displayLogoPath?.takeIf { it.isNotEmpty() }?.let { TmdbApi.getImageUrl(it, "original") }.orEmpty()
     val remarks = stripHtml(info.remarks)
-    val summaryLines = if (remarks.isNotEmpty()) 2 else 3
+    val summaryLines = if (hidePoster) 4 else if (remarks.isNotEmpty()) 2 else 3
 
     // 左缘与下面「线路」「选集」同一条 16 的页面边距
-    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.Top) {
+    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (hidePoster) 2.dp else 4.dp), verticalAlignment = Alignment.Top) {
         val shape = RoundedCornerShape(14.dp)
-        Box(
+        if (!hidePoster) Box(
             Modifier
                 .size(PosterW, PosterH)
                 .shadow(10.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.3f))
@@ -85,12 +86,13 @@ internal fun ModernIntroCard(
         ) {
             ModernPoster(poster, info.name, Modifier.fillMaxSize())
         }
-        Spacer(Modifier.width(14.dp))
-        // 不定高：大字号下内容自然撑开，不会被裁；最少与海报等高
+        if (!hidePoster) Spacer(Modifier.width(14.dp))
+        // 不定高：大字号下内容自然撑开，不会被裁；有海报时最少与海报等高，
+        // TV 海报在左栏、这里不垫最小高，信息区按内容收紧
         Column(
             Modifier
                 .weight(1f)
-                .heightIn(min = PosterH)
+                .heightIn(min = if (hidePoster) 0.dp else PosterH)
                 .testTag("detailIntroInfo")
                 .modernClick(pressed = 0.985f, onClick = onToggle),
         ) {
@@ -148,6 +150,7 @@ internal fun ModernIntroCard(
             } else {
                 val overview = tmdb?.overview?.takeIf { it.isNotBlank() }?.trim() ?: stripHtml(info.content).ifBlank { "暂无简介" }
                 VodLinkText(
+                    modifier = Modifier.fillMaxWidth(),
                     text = overview,
                     fontSize = 12.5.sp,
                     lineHeight = 17.sp,

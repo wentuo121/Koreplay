@@ -31,7 +31,8 @@ import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.ui.theme.themedShape
 
-/** 海报卡：圆角海报 + 底部渐变里的备注 + 右上年份玻璃角标 + 下方片名 */
+/** 海报卡：圆角海报 + 底部渐变里的备注 + 右上年份玻璃角标 + 下方片名。
+ * TV 焦点圈走 modernClick 里的 tvFocusHighlight（默认 12dp = PosterRadius），画在海报上层。 */
 @Composable
 fun ModernPosterCard(
     item: VodItem,
@@ -114,7 +115,7 @@ fun ModernPosterCard(
     }
 }
 
-/** 横向剧照卡：16:9 + 备注浮在左下 + 片名年份 */
+/** 横向剧照卡：16:9 + 备注浮在左下 + 片名年份。焦点圈同上，走 modernClick。 */
 @Composable
 fun ModernBannerCard(item: VodItem, modifier: Modifier = Modifier, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     val palette = modernPalette()

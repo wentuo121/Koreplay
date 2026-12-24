@@ -1,7 +1,13 @@
 package com.github.tvbox.osc.mobile.ui.search
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import com.github.tvbox.osc.mobile.ui.component.tvCenteredVerticalMove
+import com.github.tvbox.osc.mobile.ui.component.scrollItemCentered
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
-import android.content.res.Configuration
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -9,6 +15,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +43,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -74,7 +83,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -94,6 +102,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -112,6 +122,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.SubcomposeAsyncImage
 import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.data.SearchUiState
@@ -120,6 +131,7 @@ import com.github.tvbox.osc.mobile.data.TrendingItem
 import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.data.visibleSources
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import com.orhanobut.hawk.Hawk
 
 /** 搜索页尺寸：safeSpace 12 / cardSpace 8 / mdRadius 12 / 卡片最大宽 240*0.6 */
@@ -127,6 +139,21 @@ private val SafeSpace = 12.dp
 private val CardSpace = 8.dp
 private val MdRadius = 12.dp
 private const val CardMaxExtent = 144f
+
+/**
+ * 搜索焦点记忆（进程内）：焦点落在来源行/结果海报时记下，详情/文件夹返回重组后
+ * 回原行/原海报，不再重置键盘 A。词变了/清空就失效，首次进搜索才落 A。
+ * kind: 1=来源行 2=海报
+ */
+private object SearchFocusMemory {
+    var keyword: String = ""
+    var kind: Int = 0
+    var sourceKey: String = ""
+    var itemKey: String = ""
+    fun clear() { keyword = ""; kind = 0; sourceKey = ""; itemKey = "" }
+}
+
+private fun searchItemKey(item: VodItem): String = item.sourceKey + ":" + item.id
 // 历史词单个 chip 最大宽，超长片名省略
 private val HistoryChipMaxWidth = 220.dp
 
@@ -142,7 +169,7 @@ fun SearchScreen(
     onBack: () -> Unit,
     onOpenItem: (VodItem) -> Unit,
 ) {
-    if (com.github.tvbox.osc.mobile.ui.theme.isModernUi()) {
+    if (com.github.tvbox.osc.mobile.ui.theme.isModernUi() && !com.github.tvbox.osc.mobile.ui.theme.isTvUi()) { // 流畅版TV固定拼音键盘骨架
         com.github.tvbox.osc.mobile.ui.modern.ModernSearchScreen(vm, onBack, onOpenItem)
         return
     }
@@ -156,13 +183,75 @@ fun SearchScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
+    val tv = isTvDevice()
+    // 方案C蜂蜜骨架（仅TV）：左拼音键盘、右结果区常驻分栏，键盘不再占上半屏；
+    // 进页初始焦点落键盘首键（TvPinyinKeyboard 内请求）；页内发起搜索出结果后
+    // 焦点落第一张海报，左键经来源栏回键盘改词，右键回结果。
+    val tvUi = isTvUi()
+    val keyboardFocus = remember { FocusRequester() }
+    val firstCardFocus = remember { FocusRequester() }
+    val sourceFocus = remember { FocusRequester() }
+    val restorePosterFocus = remember { FocusRequester() }
+    val restoreSourceFocus = remember { FocusRequester() }
+    // 进页快照：同词且有记忆（从详情/文件夹退回）恢复原来源行/原海报，键盘不抢 A；
+    // 无记忆/换词/清空（首次进搜索）才落 A
+    val restoreKind = remember {
+        if (tvUi && state.hasKeyword && SearchFocusMemory.keyword == state.keyword) SearchFocusMemory.kind else 0
+    }
+    val restoreSourceKeyRaw = remember { if (restoreKind != 0) SearchFocusMemory.sourceKey else "" }
+    // 恢复行就是当前选中行时直接用 sourceFocus（键盘右键出口也走它），一节点只挂一个 requester
+    val restoreIsSelected = remember {
+        restoreSourceKeyRaw.isNotEmpty() &&
+            state.tabs.getOrNull(state.selectedTab)?.first == restoreSourceKeyRaw
+    }
+    val restoreSourceKey = if (restoreIsSelected) "" else restoreSourceKeyRaw
+    val restoreItemKey = remember { if (restoreKind == 2) SearchFocusMemory.itemKey else "" }
+    LaunchedEffect(state.keyword) {
+        if (state.keyword.isEmpty()) SearchFocusMemory.clear()
+    }
+    LaunchedEffect(Unit) {
+        if (restoreKind == 0) return@LaunchedEffect
+        val primary = when {
+            restoreKind == 2 -> restorePosterFocus
+            restoreIsSelected -> sourceFocus
+            else -> restoreSourceFocus
+        }
+        for (wait in listOf(0L, 120L, 300L, 600L)) {
+            if (wait > 0) kotlinx.coroutines.delay(wait)
+            if (runCatching { primary.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+        }
+        // 原海报/原行已不在（结果变了）：退到当前来源行，再不行回键盘，不丢焦
+        if (!runCatching { sourceFocus.requestFocus() }.getOrDefault(false)) {
+            runCatching { keyboardFocus.requestFocus() }
+        }
+    }
+    val hotFocus = remember { FocusRequester() }
+    val suggestFocus = remember { FocusRequester() }
     LaunchedEffect(state.hasKeyword) {
-        if (!state.hasKeyword) runCatching { focusRequester.requestFocus() }
+        if (!state.hasKeyword && !tv) runCatching { focusRequester.requestFocus() }
     }
 
-    // 搜索一发起就收键盘放焦点，结果直接可看可点；清空关键词才重新聚焦
-    LaunchedEffect(state.searching) {
-        if (state.searching) {
+    // 进页时已带词（详情页「搜索剧」预置词、详情返回时保留的结果）不算页内发起：
+    // 结果区不许抢首海报、也不许 clearFocus 清掉刚落键盘的焦点，初始焦点只落键盘，
+    // 用户右键再进来源栏/结果。只有页内新发起的搜索才武装 armedKeyword 出结果抢海报。
+    // 判据：词与进页词不同（热搜/历史/改词新搜），或进页稳定后 searching 由停转跑
+    // （同词重搜）；进页 700ms 内的 searching 跳变是详情返回的 resumeSearch 续跑，不武装。
+    val entryKeyword = remember { state.keyword }
+    var armedKeyword by remember { mutableStateOf<String?>(null) }
+    var wasSearching by remember { mutableStateOf(state.searching) }
+    var entrySettled by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(700); entrySettled = true }
+
+    // 页内搜索一发起就收键盘放焦点，结果直接可看可点；清空关键词才重新聚焦。
+    // TV 带词进页/续跑不放焦点，保住键盘初始焦点。
+    LaunchedEffect(state.searching, state.keyword) {
+        if (state.searching && state.keyword.isNotEmpty() &&
+            (state.keyword != entryKeyword || (!wasSearching && entrySettled))
+        ) {
+            armedKeyword = state.keyword
+        }
+        wasSearching = state.searching
+        if (state.searching && (!tvUi || armedKeyword == state.keyword)) {
             keyboard?.hide()
             focusManager.clearFocus()
         }
@@ -177,20 +266,77 @@ fun SearchScreen(
                 onBack = onBack,
                 onInput = vm::onInput,
                 onSubmit = { vm.hideSuggestions(); vm.search() },
-                onClear = vm::clearInput,
+                onClear = { vm.clearInput() },
+                tvEditWord = if (tvUi && state.hasKeyword) {
+                    { runCatching { keyboardFocus.requestFocus() } }
+                } else null,
                 onOpenFilter = { showFilterSheet = true },
                 onToggleViewMode = vm::toggleResultViewMode,
             )
-            Box(Modifier.fillMaxSize()) {
-                when {
-                    !state.hasKeyword && isLandscape -> LandscapeTrendingView(state, vm, confirmClear = { confirmClearHistory = true })
-                    !state.hasKeyword -> PortraitTrendingView(state, vm, confirmClear = { confirmClearHistory = true })
-                    isLandscape -> LandscapeResultsView(state, vm, onOpenItem)
-                    else -> PortraitResultsView(state, vm, onOpenItem)
+            val content: @Composable () -> Unit = {
+                Box(Modifier.fillMaxSize()) {
+                    when {
+                        // TV 右栏较窄，热搜用竖排滚动版；结果固定来源栏176dp+海报网格分栏
+                        tvUi && !state.hasKeyword -> PortraitTrendingView(state, vm, confirmClear = { confirmClearHistory = true })
+                        // tvFocusFirst 只对页内发起的搜索武装：带词进页/详情返回时结果不抢焦，焦点留在键盘
+                        tvUi -> LandscapeResultsView(state, vm, onOpenItem, tvFocusFirst = armedKeyword != null && armedKeyword == state.keyword, forceSideBySide = true, firstCardFocus = firstCardFocus, leftExitFocus = keyboardFocus, sourceFocus = sourceFocus, restoreSourceKey = restoreSourceKey, restoreSourceFocus = restoreSourceFocus, restoreItemKey = restoreItemKey, restorePosterFocus = restorePosterFocus)
+                        !state.hasKeyword && isLandscape -> LandscapeTrendingView(state, vm, confirmClear = { confirmClearHistory = true })
+                        !state.hasKeyword -> PortraitTrendingView(state, vm, confirmClear = { confirmClearHistory = true })
+                        isLandscape -> LandscapeResultsView(state, vm, onOpenItem, tvFocusFirst = false)
+                        else -> PortraitResultsView(state, vm, onOpenItem, tvFocusFirst = false)
+                    }
+                    if (state.showSuggestions) {
+                        SuggestionsOverlay(state, vm, firstFocus = suggestFocus, leftExitFocus = keyboardFocus)
+                    }
                 }
-                if (state.showSuggestions) {
-                    SuggestionsOverlay(state, vm)
+            }
+            if (tvUi) {
+                Row(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Column(
+                        Modifier.width(396.dp).fillMaxHeight()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color(0xFF171C24))
+                            .border(1.dp, Color(0xFF2C3542), RoundedCornerShape(22.dp))
+                            .padding(vertical = 8.dp),
+                    ) {
+                        Box(Modifier.focusRequester(keyboardFocus).focusGroup()) {
+                            TvPinyinKeyboard(
+                                autoFocus = restoreKind == 0,
+                                input = state.input, onInput = vm::onInput,
+                                onSubmit = { vm.hideSuggestions(); vm.search() },
+                                onExitRight = {
+                                    // 最右列右键：无词→热搜；有结果→来源栏选中行；有词无栏→首海报
+                                    // 出口降级链：目标未组合/已滚出时依次试下一个，不死键
+                                    val targets = when {
+                                        // 联想词浮层开着时右键先去联想列表，选词确认直搜、左键回键盘
+                                        state.showSuggestions && state.suggestions.isNotEmpty() -> listOf(suggestFocus, sourceFocus, firstCardFocus, hotFocus)
+                                        !state.hasKeyword -> listOf(hotFocus, firstCardFocus)
+                                        state.tabs.isNotEmpty() -> listOf(sourceFocus, firstCardFocus, hotFocus)
+                                        else -> listOf(firstCardFocus, hotFocus)
+                                    }
+                                    for (t in targets) {
+                                        if (runCatching { t.requestFocus() }.getOrDefault(false)) break
+                                    }
+                                },
+                            )
+                        }
+                        Text(
+                            "键盘最右列右键进来源栏 · 来源栏左键回键盘、右键进海报",
+                            fontSize = 12.sp,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, top = 2.dp),
+                        )
+                    }
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color(0xFF12161D))
+                            .border(1.dp, Color(0xFF2C3542), RoundedCornerShape(22.dp))
+                            .focusRequester(hotFocus).focusGroup(),
+                    ) { content() }
                 }
+            } else {
+                content()
             }
         }
     }
@@ -241,6 +387,7 @@ private fun SearchTopBar(
     onClear: () -> Unit,
     onOpenFilter: () -> Unit,
     onToggleViewMode: () -> Unit,
+    tvEditWord: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     var sideBySide by remember { mutableStateOf(Hawk.get("mobile_search_side_by_side", false)) }
@@ -266,6 +413,7 @@ private fun SearchTopBar(
                 value = state.input,
                 onValueChange = onInput,
                 singleLine = true,
+                readOnly = isTvDevice(),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     fontSize = 16.sp,
                     color = scheme.onSurface,
@@ -304,8 +452,28 @@ private fun SearchTopBar(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .focusProperties { canFocus = false }
                     .focusRequester(focusRequester),
             )
+        }
+        if (tvEditWord != null) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(scheme.primaryContainer)
+                    .tvFocusHighlight(RoundedCornerShape(999.dp))
+                    .clickable(onClick = tvEditWord)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+            ) {
+                Text(
+                    "改词",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onPrimaryContainer,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.width(4.dp))
         }
         ToolbarIconButton(onClick = onOpenFilter) {
             Icon(Icons.Outlined.FilterList, contentDescription = "指定搜索源", tint = scheme.onSurface, modifier = Modifier.size(21.dp))
@@ -314,7 +482,7 @@ private fun SearchTopBar(
             Icon(Icons.Outlined.Search, contentDescription = "搜索", tint = scheme.onSurface, modifier = Modifier.size(21.dp))
         }
         if (state.hasKeyword && state.tabs.isNotEmpty()) {
-            if (isLandscape) {
+            if (isLandscape && !isTvDevice()) {
                 ToolbarIconButton(
                     onClick = {
                         sideBySide = !sideBySide
@@ -346,9 +514,13 @@ private fun SearchTopBar(
 private fun ToolbarIconButton(onClick: () -> Unit, content: @Composable () -> Unit) {
     Box(
         Modifier
-            .size(40.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick),
+            .size(42.dp)
+            .tvFocusHighlight(RoundedCornerShape(21.dp), scaleAmount = 1f)
+            .clip(RoundedCornerShape(21.dp))
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null, onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) { content() }
 }
@@ -356,7 +528,7 @@ private fun ToolbarIconButton(onClick: () -> Unit, content: @Composable () -> Un
 // ---- 搜索建议浮层（贴顶栏下沿，底部圆角 16，限高 400） ----
 
 @Composable
-private fun SuggestionsOverlay(state: SearchUiState, vm: SearchViewModel) {
+private fun SuggestionsOverlay(state: SearchUiState, vm: SearchViewModel, firstFocus: FocusRequester? = null, leftExitFocus: FocusRequester? = null) {
     if (!state.suggestionsLoading && state.suggestions.isEmpty()) return
     // 浮层要压住下面的历史卡/热搜，壁纸模式下也得实底：恢复原主题取色
     BaseThemeOverlay {
@@ -364,10 +536,9 @@ private fun SuggestionsOverlay(state: SearchUiState, vm: SearchViewModel) {
     Box(
         Modifier
             .fillMaxSize()
-            .clickable(
-                indication = null,
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-            ) { vm.hideSuggestions() },
+            .pointerInput(Unit) {
+                detectTapGestures { vm.hideSuggestions() }
+            },
     ) {
         Surface(
             color = scheme.surfaceContainerHigh,
@@ -389,10 +560,15 @@ private fun SuggestionsOverlay(state: SearchUiState, vm: SearchViewModel) {
                             .padding(vertical = 8.dp)
                             .heightIn(max = 400.dp),
                     ) {
-                        state.suggestions.forEach { suggestion ->
+                        state.suggestions.forEachIndexed { sugIndex, suggestion ->
+                            var sugFocused by remember { mutableStateOf(false) }
                             Row(
                                 Modifier
                                     .fillMaxWidth()
+                                    .then(if (sugIndex == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
+                                    .focusProperties { if (leftExitFocus != null) left = leftExitFocus }
+                                    .onFocusChanged { sugFocused = it.isFocused }
+                                    .background(if (sugFocused) Color.White else Color.Transparent, RoundedCornerShape(10.dp))
                                     .clickable { vm.onSuggestionSelected(suggestion) }
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -400,12 +576,13 @@ private fun SuggestionsOverlay(state: SearchUiState, vm: SearchViewModel) {
                                 Icon(
                                     Icons.Outlined.Search,
                                     contentDescription = null,
-                                    tint = scheme.onSurfaceVariant,
+                                    tint = if (sugFocused) Color(0xFF141433) else scheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Text(
                                     suggestion,
+                                    color = if (sugFocused) Color(0xFF141433) else scheme.onSurface,
                                     style = MaterialTheme.typography.bodyMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -519,7 +696,8 @@ private fun HistoryChipWrap(history: List<String>, onOpen: (String) -> Unit, onD
             Box(
                 Modifier
                     .widthIn(max = HistoryChipMaxWidth)
-                    .clip(RoundedCornerShape(6.dp))
+                    .tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(scheme.surfaceVariant)
                     .combinedClickable(onClick = { onOpen(word) }, onLongClick = { onDelete(word) })
                     .padding(horizontal = 11.dp, vertical = 5.dp),
@@ -554,6 +732,7 @@ private fun TrendingToolbar(state: SearchUiState, vm: SearchViewModel) {
                         Modifier
                             .weight(1f)
                             .padding(horizontal = 2.dp)
+                            .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(bg)
                             .clickable { vm.selectTrendingCat(cat) }
@@ -580,12 +759,13 @@ private fun TrendingToolbar(state: SearchUiState, vm: SearchViewModel) {
                 items(state.trending.groups) { group ->
                     val selected = state.trendingGroupKey == group.key
                     val bg by animateColorAsState(
-                        if (selected) scheme.secondaryContainer else scheme.surface.copy(alpha = 0.75f),
+                        if (selected) scheme.secondaryContainer else Color(0xFF23233F).copy(alpha = 0.92f),
                         animationSpec = tween(180),
                         label = "groupBg",
                     )
                     Box(
                         Modifier
+                            .tvFocusHighlight(RoundedCornerShape(999.dp), scaleAmount = 1f)
                             .clip(RoundedCornerShape(999.dp))
                             .background(bg)
                             .border(
@@ -646,7 +826,7 @@ private fun TrendingContentSection(state: SearchUiState, vm: SearchViewModel, is
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(14.dp))
-                        .background(scheme.surface.copy(alpha = 0.92f))
+                        .background(Color(0xFF23233F).copy(alpha = 0.92f))
                         .border(1.dp, scheme.outlineVariant.copy(alpha = 0.2f), RoundedCornerShape(14.dp))
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -662,11 +842,21 @@ private fun TrendingContentSection(state: SearchUiState, vm: SearchViewModel, is
 
 @Composable
 private fun TrendingContent(items: List<TrendingItem>, vm: SearchViewModel, viewMode: Int, isLandscape: Boolean) {
+    // 热搜是非懒加载滚动 Column：原进搜索页一次组合全部条目+全部封面请求，
+    // 屏外条目也抢首帧。先只组合首屏量，首帧后补齐其余（视觉无变化）。
+    var expanded by remember(items, viewMode) { mutableStateOf(false) }
+    LaunchedEffect(items, viewMode) {
+        if (!expanded) {
+            kotlinx.coroutines.delay(160)
+            expanded = true
+        }
+    }
+    val shown = if (expanded) items else items.take(12)
     when (viewMode) {
-        0 -> TrendingGrid(items, vm, isLandscape)
-        1 -> Column { items.forEach { TrendingListCard(it, vm) } }
-        2 -> Column { items.forEach { TrendingCompactCard(it, vm) } }
-        else -> Column { items.forEach { TrendingTitleRow(it, vm) } }
+        0 -> TrendingGrid(shown, vm, isLandscape)
+        1 -> Column { shown.forEach { TrendingListCard(it, vm) } }
+        2 -> Column { shown.forEach { TrendingCompactCard(it, vm) } }
+        else -> Column { shown.forEach { TrendingTitleRow(it, vm) } }
     }
 }
 
@@ -885,7 +1075,8 @@ private fun CoverBox(
     ) {
         if (cover.isNotEmpty()) {
             AsyncImage(
-                model = rememberPicModel(cover),
+                // 按显示宽解码（TV 约 2.8x 密度），小封面位不再统一 480px
+                model = rememberPicModel(cover, sizePx = (width.value * 3).toInt().coerceIn(96, 480)),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -1154,7 +1345,7 @@ private fun ViewModeChip(
 // ---- 搜索结果（竖屏）：左 120dp 站源栏 + 右结果 ----
 
 @Composable
-private fun PortraitResultsView(state: SearchUiState, vm: SearchViewModel, onOpenItem: (VodItem) -> Unit) {
+private fun PortraitResultsView(state: SearchUiState, vm: SearchViewModel, onOpenItem: (VodItem) -> Unit, tvFocusFirst: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
     if (state.searching && state.aggregated.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1169,7 +1360,7 @@ private fun PortraitResultsView(state: SearchUiState, vm: SearchViewModel, onOpe
     Row(Modifier.fillMaxSize()) {
         SourceRail(state, vm, modifier = Modifier.width(120.dp))
         Box(Modifier.weight(1f)) {
-            ResultsContent(state, vm, onOpenItem, isLandscape = false)
+            ResultsContent(state, vm, onOpenItem, isLandscape = false, tvFocusFirst = tvFocusFirst)
         }
     }
 }
@@ -1191,17 +1382,54 @@ private fun EmptyResultsView(message: String) {
     }
 }
 
-/** 左侧站源列表：选中时显示左侧 3dp 主色条 */
+/** 左侧站源列表：名字单行整宽、结果数下一行左对齐，选中左侧主色条 */
 @Composable
-private fun SourceRail(state: SearchUiState, vm: SearchViewModel, modifier: Modifier = Modifier) {
+private fun SourceRail(state: SearchUiState, vm: SearchViewModel, modifier: Modifier = Modifier, leftExitFocus: FocusRequester? = null, entryFocus: FocusRequester? = null, rightExitFocus: FocusRequester? = null, restoreSourceKey: String = "", restoreSourceFocus: FocusRequester? = null) {
     val scheme = MaterialTheme.colorScheme
     Column(
         modifier
             .fillMaxHeight()
-            .background(scheme.surfaceVariant.copy(alpha = 0.3f)),
+            .then(if (isTvDevice()) Modifier.focusGroup() else Modifier)
+            .background(Color.White.copy(alpha = 0.06f)),
     ) {
-        LazyColumn {
-            itemsIndexed(state.tabs) { index, (key, name) ->
+        // 初始滚动位落在恢复行/选中行附近，返回时原行直接在屏内可落焦
+        val railInitial = remember {
+            val restoreIdx = state.tabs.indexOfFirst { it.first == restoreSourceKey }
+            (if (restoreIdx >= 0) restoreIdx else state.selectedTab).coerceAtLeast(0)
+        }
+        val railState = rememberLazyListState(initialFirstVisibleItemIndex = railInitial)
+        // 长来源栏中间焦点：上下键先滚目标行到中间再落焦，到底焦点才往下走
+        val railRequesters = remember(state.tabs.size) { List(state.tabs.size) { FocusRequester() } }
+        val railScope = rememberCoroutineScope()
+        var railFocusedIndex by remember { mutableStateOf(-1) }
+        var railPendingIndex by remember { mutableStateOf(-1) }
+        fun railRequester(index: Int): FocusRequester {
+            val key = state.tabs.getOrNull(index)?.first
+            return when {
+                key == restoreSourceKey && restoreSourceFocus != null -> restoreSourceFocus
+                index == state.selectedTab && entryFocus != null -> entryFocus
+                else -> railRequesters[index]
+            }
+        }
+        fun moveRail(from: Int, delta: Int): Boolean {
+            val base = if (railPendingIndex >= 0) railPendingIndex else from
+            val target = (base + delta).coerceIn(0, state.tabs.lastIndex)
+            if (target == base) return true
+            railPendingIndex = target
+            railScope.launch {
+                railState.scrollItemCentered(target)
+                if (!runCatching { railRequester(target).requestFocus() }.getOrDefault(false)) {
+                    kotlinx.coroutines.delay(60)
+                    runCatching { railRequester(target).requestFocus() }
+                }
+            }
+            return true
+        }
+        LazyColumn(
+            state = railState,
+            contentPadding = PaddingValues(vertical = 6.dp),
+        ) {
+            itemsIndexed(state.tabs, key = { _, tab -> tab.first }) { index, (key, name) ->
                 val selected = state.selectedTab == index
                 val isAll = key == SearchViewModel.ALL_SOURCE
                 val entry = if (isAll) null else state.entryOf(key)
@@ -1210,43 +1438,51 @@ private fun SourceRail(state: SearchUiState, vm: SearchViewModel, modifier: Modi
                 Column(
                     Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .focusRequester(railRequester(index))
+                        .tvCenteredVerticalMove { delta -> moveRail(index, delta) }
+                        .onFocusChanged {
+                            if (it.isFocused) {
+                                railFocusedIndex = index
+                                if (railPendingIndex == index) railPendingIndex = -1
+                            }
+                            if (it.isFocused && state.keyword.isNotEmpty()) {
+                                SearchFocusMemory.keyword = state.keyword
+                                SearchFocusMemory.kind = 1
+                                SearchFocusMemory.sourceKey = key
+                                SearchFocusMemory.itemKey = ""
+                            }
+                        }
+                        .focusProperties {
+                            if (leftExitFocus != null) left = leftExitFocus
+                            if (rightExitFocus != null) right = rightExitFocus
+                        }
+                        .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f)
+                        .clip(RoundedCornerShape(10.dp))
                         .drawBehind {
                             if (selected) {
                                 drawRect(
-                                    color = scheme.primary,
+                                    color = Color.White.copy(alpha = 0.55f),
                                     size = Size(3.dp.toPx(), size.height),
                                 )
                             }
                         }
-                        .background(if (selected) scheme.primaryContainer else Color.Transparent)
-                        .clickable { vm.selectTab(index) },
+                        .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                        .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { vm.selectTab(index) }
+                        .padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
                 ) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (isAll) {
-                            Icon(
-                                Icons.Outlined.Layers,
-                                contentDescription = null,
-                                tint = if (selected) scheme.onPrimaryContainer else scheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             name,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (selected || isAll) FontWeight.Bold else FontWeight.Normal,
                             color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
                         if (loading) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = scheme.primary)
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = scheme.primary)
                         }
                     }
                     if (count > 0) {
@@ -1254,7 +1490,8 @@ private fun SourceRail(state: SearchUiState, vm: SearchViewModel, modifier: Modi
                             "$count 个结果",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (selected) scheme.onPrimaryContainer.copy(alpha = 0.7f) else scheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = if (isAll) 32.dp else 28.dp, bottom = 10.dp),
+                            maxLines = 1,
+                            modifier = Modifier.padding(top = 2.dp),
                         )
                     }
                 }
@@ -1270,6 +1507,11 @@ private fun ResultsContent(
     vm: SearchViewModel,
     onOpenItem: (VodItem) -> Unit,
     isLandscape: Boolean,
+    tvFocusFirst: Boolean = false,
+    firstCardFocus: FocusRequester? = null,
+    leftExitFocus: FocusRequester? = null,
+    restoreItemKey: String = "",
+    restorePosterFocus: FocusRequester? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val tab = state.tabs.getOrNull(state.selectedTab)
@@ -1283,6 +1525,41 @@ private fun ResultsContent(
     val isAll = key == SearchViewModel.ALL_SOURCE
     val items = if (isAll) state.aggregated else state.entryOf(key)?.items.orEmpty()
     val loading = !isAll && state.entryOf(key)?.loading == true
+    // TV 页内发起搜索出结果焦点落第一张海报（tvFocusFirst 由调用方按 armedKeyword 武装，
+    // 带词进页不武装；换站源不抢焦点，遥控左右在栏与结果间走）
+    val ownFirstCardFocus = remember { FocusRequester() }
+    val firstCardFocus = firstCardFocus ?: ownFirstCardFocus
+    val firstCardModifier = Modifier.focusRequester(firstCardFocus)
+        .then(if (leftExitFocus != null) Modifier.focusProperties { left = leftExitFocus } else Modifier)
+    var claimedKeyword by remember { mutableStateOf<String?>(null) }
+    // 返回恢复：原海报初始就在视口内（初始滚动位对准它），焦点请求不落空
+    val restoreIndex = remember(items, restoreItemKey) {
+        items.indexOfFirst { searchItemKey(it) == restoreItemKey }
+    }
+    fun cardModifier(index: Int, item: VodItem): Modifier {
+        var m: Modifier = Modifier.onFocusChanged {
+            if (it.isFocused && state.keyword.isNotEmpty()) {
+                SearchFocusMemory.keyword = state.keyword
+                SearchFocusMemory.kind = 2
+                SearchFocusMemory.sourceKey = tab.first
+                SearchFocusMemory.itemKey = searchItemKey(item)
+            }
+        }
+        if (index == restoreIndex && restorePosterFocus != null) {
+            m = m.focusRequester(restorePosterFocus)
+        } else if (index == 0) {
+            m = m.then(firstCardModifier)
+        }
+        return m
+    }
+    LaunchedEffect(state.keyword, items.isNotEmpty(), tvFocusFirst) {
+        // 出结果只抢一次（按词），之后换源/重组不拽走用户焦点
+        if (tvFocusFirst && items.isNotEmpty() && claimedKeyword != state.keyword) {
+            claimedKeyword = state.keyword
+            kotlinx.coroutines.delay(350)
+            runCatching { firstCardFocus.requestFocus() }
+        }
+    }
 
     when {
         loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1303,12 +1580,13 @@ private fun ResultsContent(
             }
         }
         state.resultViewMode == 1 -> LazyColumn(
+            state = rememberLazyListState(initialFirstVisibleItemIndex = restoreIndex.coerceAtLeast(0)),
             contentPadding = PaddingValues(start = SafeSpace, end = SafeSpace, top = 12.dp, bottom = 108.dp),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().then(if (tvFocusFirst) Modifier.focusGroup() else Modifier),
         ) {
-            items(items.size) { index ->
+            items(items.size, key = { items[it].sourceKey + ":" + items[it].id + ":" + it }) { index ->
                 val item = items[index]
-                ResultListCard(item, onOpen = { onOpenItem(item) })
+                ResultListCard(item, onOpen = { onOpenItem(item) }, modifier = cardModifier(index, item))
             }
         }
         else -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -1322,17 +1600,58 @@ private fun ResultsContent(
                 else -> 2
             }
             LazyVerticalGrid(
+                state = rememberLazyGridState(initialFirstVisibleItemIndex = restoreIndex.coerceAtLeast(0)),
                 columns = GridCells.Fixed(columns),
                 contentPadding = PaddingValues(start = SafeSpace, end = SafeSpace, top = 12.dp, bottom = 108.dp),
                 horizontalArrangement = Arrangement.spacedBy(CardSpace),
                 verticalArrangement = Arrangement.spacedBy(CardSpace),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().then(if (tvFocusFirst) Modifier.focusGroup() else Modifier),
             ) {
-                items(items.size) { index ->
+                items(items.size, key = { items[it].sourceKey + ":" + items[it].id + ":" + it }) { index ->
                     val item = items[index]
-                    ResultGridCard(item, onOpen = { onOpenItem(item) })
+                    ResultGridCard(item, onOpen = { onOpenItem(item) }, modifier = cardModifier(index, item))
                 }
             }
+        }
+    }
+}
+
+/** 海报占位：磨砂渐变 + 图标 + 片名，加载中/失败/无图都不再是纯白空白 */
+@Composable
+private fun PosterPlaceholder(name: String) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.16f),
+                        scheme.surfaceVariant,
+                        scheme.secondaryContainer.copy(alpha = 0.85f),
+                    ),
+                ),
+            )
+            .padding(8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                Icons.Outlined.Movie,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(26.dp),
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                stripHtml(name),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = scheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
@@ -1342,11 +1661,13 @@ private fun ResultsContent(
 private fun ResultGridCard(
     item: VodItem,
     onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
+            .tvFocusHighlight(RoundedCornerShape(8.dp))
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onOpen),
     ) {
@@ -1358,52 +1679,41 @@ private fun ResultGridCard(
                 .background(scheme.surfaceVariant),
         ) {
             if (item.pic.isNotEmpty()) {
-                AsyncImage(
+                SubcomposeAsyncImage(
                     model = rememberPicModel(item.pic),
                     contentDescription = item.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
+                    loading = { PosterPlaceholder(item.name) },
+                    error = { PosterPlaceholder(item.name) },
                 )
             } else {
-                Icon(
-                    Icons.Outlined.Movie,
-                    contentDescription = null,
-                    tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp).align(Alignment.Center),
-                )
+                PosterPlaceholder(item.name)
             }
             if (item.year > 0) {
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color.Black.copy(alpha = 0.54f))
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                ) {
-                    Text("${item.year}", fontSize = 10.sp, color = Color.White)
-                }
+                // 年份纯文字（定版）：跟集数一样无黑框，白字+阴影，留 8dp 边距不贴边
+                Text(
+                    "${item.year}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.65f), blurRadius = 6f, offset = androidx.compose.ui.geometry.Offset(0f, 1f))),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp),
+                )
             }
             if (item.note.isNotEmpty()) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.87f))),
-                        )
-                        .padding(start = 6.dp, top = 12.dp, end = 6.dp, bottom = 4.dp),
-                ) {
-                    Text(
-                        stripHtml(item.note),
-                        fontSize = 11.sp,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                // 集数/备注纯文字：无黑框，白字+阴影，右下留边距
+                Text(
+                    stripHtml(item.note),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.65f), blurRadius = 6f, offset = androidx.compose.ui.geometry.Offset(0f, 1f))),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 8.dp),
+                )
             }
             if (item.isFolder) {
                 Box(
@@ -1426,13 +1736,29 @@ private fun ResultGridCard(
         Spacer(Modifier.height(6.dp))
         Box(Modifier.height(44.dp)) {
             Column {
+                // 强制白字+浅灰说明，不吃 LocalContentColor 默认值
                 Text(
                     stripHtml(item.name),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
+                    color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val sub = listOfNotNull(
+                    item.year.takeIf { it > 0 }?.toString(),
+                    stripHtml(item.note).takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
+                if (sub.isNotBlank()) {
+                    Text(
+                        sub,
+                        fontSize = 11.5.sp,
+                        color = Color(0xFFA7B0BE),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
             }
         }
     }
@@ -1443,13 +1769,15 @@ private fun ResultGridCard(
 private fun ResultListCard(
     item: VodItem,
     onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
         color = scheme.surfaceContainer,
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .tvFocusHighlight(RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onOpen),
     ) {
@@ -1461,19 +1789,16 @@ private fun ResultListCard(
                     .background(scheme.surfaceVariant),
             ) {
                 if (item.pic.isNotEmpty()) {
-                    AsyncImage(
+                    SubcomposeAsyncImage(
                         model = rememberPicModel(item.pic),
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
+                        loading = { PosterPlaceholder(item.name) },
+                        error = { PosterPlaceholder(item.name) },
                     )
                 } else {
-                    Icon(
-                        Icons.Outlined.Movie,
-                        contentDescription = null,
-                        tint = scheme.onSurfaceVariant,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
+                    PosterPlaceholder(item.name)
                 }
                 if (item.isFolder) {
                     Box(
@@ -1499,6 +1824,7 @@ private fun ResultListCard(
                     stripHtml(item.name),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                    color = Color.White,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1511,7 +1837,7 @@ private fun ResultListCard(
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .background(scheme.primaryContainer.copy(alpha = 0.5f))
+                            .background(Color.White.copy(alpha = 0.16f))
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     ) {
                         Text(
@@ -1530,7 +1856,7 @@ private fun ResultListCard(
 // ---- 搜索结果（横屏，上下布局）：顶部 80dp 站源 chips + 下方结果 ----
 
 @Composable
-private fun LandscapeResultsView(state: SearchUiState, vm: SearchViewModel, onOpenItem: (VodItem) -> Unit) {
+private fun LandscapeResultsView(state: SearchUiState, vm: SearchViewModel, onOpenItem: (VodItem) -> Unit, tvFocusFirst: Boolean = false, forceSideBySide: Boolean = false, firstCardFocus: FocusRequester? = null, leftExitFocus: FocusRequester? = null, sourceFocus: FocusRequester? = null, restoreSourceKey: String = "", restoreSourceFocus: FocusRequester? = null, restoreItemKey: String = "", restorePosterFocus: FocusRequester? = null) {
     val scheme = MaterialTheme.colorScheme
     if (state.searching && state.aggregated.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1542,11 +1868,11 @@ private fun LandscapeResultsView(state: SearchUiState, vm: SearchViewModel, onOp
         EmptyResultsView("暂无搜索结果")
         return
     }
-    val sideBySide = Hawk.get("mobile_search_side_by_side", false)
+    val sideBySide = forceSideBySide || Hawk.get("mobile_search_side_by_side", false)
     if (sideBySide) {
         Row(Modifier.fillMaxSize()) {
-            SourceRail(state, vm, modifier = Modifier.width(120.dp))
-            Box(Modifier.weight(1f)) { ResultsContent(state, vm, onOpenItem, isLandscape = true) }
+            SourceRail(state, vm, modifier = Modifier.width(176.dp), leftExitFocus = leftExitFocus, entryFocus = sourceFocus, rightExitFocus = firstCardFocus, restoreSourceKey = restoreSourceKey, restoreSourceFocus = restoreSourceFocus)
+            Box(Modifier.weight(1f)) { ResultsContent(state, vm, onOpenItem, isLandscape = true, tvFocusFirst = tvFocusFirst, firstCardFocus = firstCardFocus, leftExitFocus = sourceFocus ?: leftExitFocus, restoreItemKey = restoreItemKey, restorePosterFocus = restorePosterFocus) }
         }
         return
     }
@@ -1628,13 +1954,14 @@ private fun LandscapeResultsView(state: SearchUiState, vm: SearchViewModel, onOp
             }
         }
         Box(Modifier.weight(1f)) {
-            ResultsContent(state, vm, onOpenItem, isLandscape = true)
+            ResultsContent(state, vm, onOpenItem, isLandscape = true, tvFocusFirst = tvFocusFirst)
         }
     }
 }
 
 // ---- 指定搜索源弹窗：自绘底部面板，0.78 屏高贴底 ----
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun SourceFilterSheet(
     state: SearchUiState,
@@ -1654,12 +1981,15 @@ private fun SourceFilterSheet(
     val filtered = if (query.isBlank()) sources else sources.filter { it.second.contains(query, ignoreCase = true) }
 
     androidx.activity.compose.BackHandler(enabled = true) { onDismiss() }
+    val sheetFirstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(150); runCatching { sheetFirstFocus.requestFocus() } }
 
     // 半透明遮罩 + 贴底面板
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.35f))
+            .focusProperties { canFocus = false }
+            .background(Color.Black.copy(alpha = 0.55f))
             .clickable(
                 indication = null,
                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
@@ -1670,8 +2000,10 @@ private fun SourceFilterSheet(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .height(sheetHeight)
+                .focusGroup()
+                .focusProperties { exit = { androidx.compose.ui.focus.FocusRequester.Cancel } }
                 .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                .background(scheme.background)
+                .background(Color(0xFF23233F))
                 .clickable(
                     indication = null,
                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
@@ -1704,9 +2036,9 @@ private fun SourceFilterSheet(
             Spacer(Modifier.height(8.dp))
             // 全选 / 全不选
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                OutlinedButton(onClick = onSelectAll, modifier = Modifier.weight(1f)) { Text("全选") }
+                OutlinedButton(onClick = onSelectAll, modifier = Modifier.weight(1f).focusRequester(sheetFirstFocus).tvFocusHighlight(RoundedCornerShape(999.dp), scaleAmount = 1f)) { Text("全选") }
                 Spacer(Modifier.width(12.dp))
-                OutlinedButton(onClick = onDeselectAll, modifier = Modifier.weight(1f)) { Text("全不选") }
+                OutlinedButton(onClick = onDeselectAll, modifier = Modifier.weight(1f).tvFocusHighlight(RoundedCornerShape(999.dp), scaleAmount = 1f)) { Text("全不选") }
             }
             Spacer(Modifier.height(12.dp))
             // 源过滤输入框
@@ -1715,7 +2047,7 @@ private fun SourceFilterSheet(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(scheme.surfaceContainerHighest.copy(alpha = 0.5f)),
+                    .background(Color.White.copy(alpha = 0.13f)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -1777,13 +2109,14 @@ private fun SourceFilterSheet(
                     verticalArrangement = Arrangement.spacedBy(CardSpace),
                     modifier = Modifier.weight(1f),
                 ) {
-                    items(filtered.size) { index ->
+                    items(filtered.size, key = { filtered[it].first }) { index ->
                         val (key, name, searchable) = filtered[index]
                         val enabled = searchable && key !in state.blockedSources
                         Row(
                             Modifier
+                                .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(scheme.surfaceContainerHighest.copy(alpha = 0.3f))
+                                .background(Color(0xFF171C24))
                                 .border(1.dp, scheme.outlineVariant.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
                                 .clickable(enabled = searchable) { onToggleSource(key) }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1855,7 +2188,7 @@ private fun CompactSwitch(
         Modifier
             .size(width = 36.dp, height = 20.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (enabled) track else scheme.surfaceVariant.copy(alpha = 0.5f))
+            .background(if (enabled) track else Color.White.copy(alpha = 0.10f))
             .clickable(enabled = enabled) { onCheckedChange(!checked) },
         contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
     ) {

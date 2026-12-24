@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -90,6 +91,7 @@ import com.github.tvbox.osc.mobile.tmdb.ImdbTrailer
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbEpisodeDetail
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import com.github.tvbox.osc.mobile.ui.image.rememberPicModelLarge
 
 /*
  * TMDB 详情页横屏版式（平板横放、折叠屏展开、手机横放），流媒体客户端影片页的做法：
@@ -135,7 +137,9 @@ internal fun TmdbLandscapeLayout(
 
     // 英雄图优先用无字剧照：图里自带片名的海报和我们的字标会撞在一起
     val path = state.landscapeBackdropPath ?: state.backdropPath ?: state.posterPath
-    val sharp = TmdbApi.getImageUrl(path, "original")
+    val tvUi = isTvUi()
+    // 流畅版 TV：背景图不用 original 原图，w1280 足够整屏且解码/带宽都小一截
+    val sharp = TmdbApi.getImageUrl(path, if (tvUi) "w1280" else "original")
     val soft = TmdbApi.getImageUrl(path, "w300")
     val scroll = rememberScrollState()
     // 首屏就是整屏：只有画面和信息，下滑才出现分区
@@ -150,20 +154,25 @@ internal fun TmdbLandscapeLayout(
     val previewTrailer = rememberPreviewTrailer(trailers, previewEnabled)
     Box(Modifier.fillMaxSize().background(Canvas)) {
         // ---------- 固定背景 ----------
-        Crossfade(sharp, animationSpec = tween(500), label = "tmdbBackdrop") { url ->
+        // 流畅版 TV 背景不交叉淡入
+        Crossfade(sharp, animationSpec = tween(if (tvUi) 0 else 500), label = "tmdbBackdrop") { url ->
             Box(Modifier.fillMaxSize()) {
                 if (url.isNotEmpty()) {
                     AsyncImage(
-                        model = rememberPicModel(if (BlurSupported) url else soft),
+                        model = rememberPicModel(if (!tvUi && BlurSupported) url else soft), // 流畅版 TV 柔化层用 w300 小图拉大，不实时 blur
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer { scaleX = 1.08f; scaleY = 1.08f }
-                            .then(if (BlurSupported) Modifier.blur(36.dp) else Modifier),
+                            .then(if (!tvUi && BlurSupported) Modifier.blur(36.dp) else Modifier),
                     )
+                    // 英雄图整屏显示：按屏宽×密度解码（旧版默认 480px 解 w1280 源图，整屏糊）
+                    val heroDensity = LocalDensity.current.density
+                    val heroW = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * heroDensity)
+                        .toInt().coerceIn(960, 1600)
                     AsyncImage(
-                        model = rememberPicModel(url),
+                        model = rememberPicModelLarge(url, heroW, heroW * 9 / 16),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - progress },

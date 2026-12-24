@@ -76,6 +76,7 @@ internal fun ModernPanelRow(title: String, detail: String?, selected: Boolean, i
         Modifier
             .fillMaxWidth()
             .heightIn(min = 50.dp)
+            .panelInitialFocus(selected)
             .clip(RoundedCornerShape(12.dp))
             .rowClick(onClick = onClick)
             .padding(vertical = 8.dp),
@@ -133,6 +134,7 @@ internal fun ModernPanelChip(label: String, selected: Boolean, modifier: Modifie
     val palette = modernPalette()
     Box(
         modifier
+            .panelInitialFocus()
             .height(34.dp)
             .modernClick(pressed = 0.94f, onClick = onClick)
             .clip(RoundedCornerShape(999.dp))
@@ -151,7 +153,7 @@ internal fun ModernPanelInfo(key: String, value: String, maxLines: Int = Int.MAX
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .then(if (onClick != null) Modifier.rowClick(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.panelInitialFocus().rowClick(onClick = onClick) else Modifier)
             .padding(vertical = 9.dp),
     ) {
         Text(key, color = palette.secondary, fontSize = 14.sp, modifier = Modifier.width(72.dp))

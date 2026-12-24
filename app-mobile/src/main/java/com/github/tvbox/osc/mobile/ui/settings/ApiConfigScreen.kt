@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import com.github.tvbox.osc.mobile.ui.adaptive.adaptivePage
 import android.Manifest
 import android.app.Activity
@@ -916,7 +917,7 @@ private fun CustomSourcesManagerDialog(
                                 onDelete = { deleting = record },
                                 dragging = dragging,
                                 modifier = Modifier
-                                    .then(if (!dragging) Modifier.animateItem() else Modifier)
+                                    .then(if (!dragging && !isTvUi()) Modifier.animateItem() else Modifier) // 流畅版 TV 关列表位移动画
                                     .zIndex(if (dragging) 1f else 0f)
                                     .graphicsLayer {
                                         if (dragging) {
@@ -1012,7 +1013,7 @@ private fun CustomSourceRow(
         color = if (dragging) scheme.surfaceContainerHighest else scheme.surfaceContainer,
         shape = RoundedCornerShape(14.dp),
         modifier = modifier.then(
-            if (dragging) Modifier.border(1.5.dp, scheme.primary.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+            if (dragging) Modifier.border(1.5.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
             else Modifier,
         ),
     ) {

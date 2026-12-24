@@ -25,6 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.github.tvbox.osc.mobile.ui.player.tvFrostedDialogContainer
+import com.github.tvbox.osc.mobile.ui.player.tvFrostedDialogModifier
 
 /** 同一份管理界面用于设置页和搜索面板，保存后立即生效。 */
 @Composable
@@ -70,6 +72,8 @@ internal fun LogvarSourceManager(onChanged: () -> Unit = {}) {
         var error by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { editorOpen = false },
+            modifier = tvFrostedDialogModifier(),
+            containerColor = tvFrostedDialogContainer() ?: MaterialTheme.colorScheme.surface,
             title = { Text(if (original == null) "添加 LogVar 地址" else "编辑 LogVar 地址") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -107,6 +111,8 @@ internal fun LogvarSourceManager(onChanged: () -> Unit = {}) {
 internal fun LogvarSourceManageDialog(onChanged: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = tvFrostedDialogModifier(),
+        containerColor = tvFrostedDialogContainer() ?: MaterialTheme.colorScheme.surface,
         title = { Text("LogVar 弹幕接口管理") },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {

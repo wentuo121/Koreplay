@@ -58,12 +58,27 @@ object ShortDramaRepository {
     fun isAutomatic(source: SourceBean): Boolean =
         source.category.trim().lowercase() in dramaTags || source.genre.trim().lowercase() in dramaTags ||
             source.name.contains("[短]")
-    fun isManual(source: SourceBean): Boolean = Hawk.get(scoped("assignments"), arrayListOf<String>()).contains(source.key)
+    // 手动归类集合缓存：原 isManual 对每个站源都 Hawk.get+md5 一次，
+    // sources() 在主线程被导航可用性/短剧进页反复调用，站源多时就是进页卡顿。
+    // 缓存键含接口作用域，setManual/clearManual 时失效。
+    @Volatile private var assignmentsCache: Pair<String, Set<String>>? = null
+    private fun manualKeys(): Set<String> {
+        val key = scoped("assignments")
+        assignmentsCache?.let { if (it.first == key) return it.second }
+        val keys = Hawk.get(key, arrayListOf<String>()).toSet()
+        assignmentsCache = key to keys
+        return keys
+    }
+    fun isManual(source: SourceBean): Boolean = source.key in manualKeys()
     fun isShortDramaSource(source: SourceBean): Boolean = isAutomatic(source) || isManual(source)
-    fun sources(): List<SourceBean> = allSources().filter(::isShortDramaSource)
+    fun sources(): List<SourceBean> {
+        val manual = manualKeys()
+        return allSources().filter { isAutomatic(it) || it.key in manual }
+    }
     fun selectedSource(): SourceBean? {
         val selected = Hawk.get(scoped("selected"), "")
-        return sources().firstOrNull { it.key == selected } ?: sources().firstOrNull()
+        val all = sources()
+        return all.firstOrNull { it.key == selected } ?: all.firstOrNull()
     }
     fun selectSource(key: String) {
         if (sources().none { it.key == key }) return
@@ -75,11 +90,13 @@ object ShortDramaRepository {
         val keys = Hawk.get(scoped("assignments"), arrayListOf<String>()).toMutableSet()
         if (enabled) keys.add(source.key) else keys.remove(source.key)
         Hawk.put(scoped("assignments"), ArrayList(keys.sorted()))
+        assignmentsCache = null
         _sourceRevision.update { it + 1 }
         _revision.update { it + 1 }
     }
     fun clearManual() {
         Hawk.delete(scoped("assignments"))
+        assignmentsCache = null
         _sourceRevision.update { it + 1 }
         _revision.update { it + 1 }
     }

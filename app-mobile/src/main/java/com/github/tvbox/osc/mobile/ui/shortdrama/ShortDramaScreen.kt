@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
 import android.widget.Toast
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,7 +14,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -30,7 +30,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -172,7 +171,13 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
         com.github.tvbox.osc.mobile.ui.adaptive.LocalNavRailInset provides railInset,
     ) {
     Box(Modifier.fillMaxSize().background(if (state.tab == 0) Color.Black else palette.background)) {
-        KeepAliveDramaTab(visible = state.tab == 0) {
+        // 子页懒组合：原进短剧页一次组合推荐 feed（pager+播放器）+剧场网格+历史三页，
+        // 首帧重活翻三倍。访问过才组合、之后保活，切换仍零重建。
+        var visitedDramaTabs by remember { mutableStateOf(setOf(state.tab)) }
+        LaunchedEffect(state.tab) {
+            if (state.tab !in visitedDramaTabs) visitedDramaTabs = visitedDramaTabs + state.tab
+        }
+        if (0 in visitedDramaTabs || state.tab == 0) KeepAliveDramaTab(visible = state.tab == 0) {
             DramaFeed(
                 state = state, active = feedActive, bottomInset = bottomInset,
                 onIndex = vm::setFeedIndex, onRefresh = vm::refreshFeed,
@@ -180,7 +185,7 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
                 onOpenPlayer = { detail, episode -> openPlayer(detail, episode) }, onOpenApi = onOpenApi,
             )
         }
-        KeepAliveDramaTab(visible = state.tab == 1) {
+        if (1 in visitedDramaTabs || state.tab == 1) KeepAliveDramaTab(visible = state.tab == 1) {
             DramaTheater(
                 state = state, bottomInset = bottomInset, onRetry = vm::loadTheater,
                 onRefresh = { vm.loadCategory() }, onLoadMore = { vm.loadCategory(more = true) },
@@ -191,7 +196,7 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
                 onOpenApi = onOpenApi,
             )
         }
-        KeepAliveDramaTab(visible = state.tab == 2) {
+        if (2 in visitedDramaTabs || state.tab == 2) KeepAliveDramaTab(visible = state.tab == 2) {
             DramaHistory(bottomInset, onItem = { item, resume -> openItem(item, resume) })
         }
         if (landscape) DramaSideRail(state.tab, sourceName = state.sourceName, onSelect = vm::selectTab,
@@ -384,7 +389,7 @@ private fun DramaSideRail(
         ) {
             @Composable
             fun railButton(name: String, icon: ImageVector, selectedIcon: ImageVector, selected: Boolean, onClick: () -> Unit) {
-                Column(Modifier.fillMaxWidth().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                Column(Modifier.fillMaxWidth().tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick()
                 }.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(if (selected) selectedIcon else icon, name, Modifier.size(23.dp), tint = if (selected) active else inactive)
@@ -395,7 +400,7 @@ private fun DramaSideRail(
             }
             railButton("推荐", Icons.Outlined.PlayCircle, Icons.Rounded.PlayCircle, tab == 0) { onSelect(0) }
             railButton("剧场", Icons.Outlined.VideoLibrary, Icons.Rounded.VideoLibrary, tab == 1) { onSelect(1) }
-            Column(Modifier.fillMaxWidth().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onSources)
+            Column(Modifier.fillMaxWidth().tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onSources)
                 .padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.width(42.dp).height(27.dp).clip(RoundedCornerShape(9.dp)).background(Brush.horizontalGradient(DramaGradient)),
                     contentAlignment = Alignment.Center) {
@@ -429,7 +434,7 @@ private fun DramaBottomBar(
         Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
             @Composable
             fun RowScope.tabButton(name: String, icon: ImageVector, selectedIcon: ImageVector, selected: Boolean, onClick: () -> Unit) {
-                Column(Modifier.weight(1f).fillMaxHeight().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                Column(Modifier.weight(1f).fillMaxHeight().tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick()
                 }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Icon(if (selected) selectedIcon else icon, name, Modifier.size(23.dp), tint = if (selected) active else inactive)
@@ -440,7 +445,7 @@ private fun DramaBottomBar(
             }
             tabButton("推荐", Icons.Outlined.PlayCircle, Icons.Rounded.PlayCircle, tab == 0) { onSelect(0) }
             tabButton("剧场", Icons.Outlined.VideoLibrary, Icons.Rounded.VideoLibrary, tab == 1) { onSelect(1) }
-            Column(Modifier.weight(1f).fillMaxHeight().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onSources),
+            Column(Modifier.weight(1f).fillMaxHeight().tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onSources),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Box(Modifier.width(42.dp).height(27.dp).clip(RoundedCornerShape(9.dp)).background(Brush.horizontalGradient(DramaGradient)),
                     contentAlignment = Alignment.Center) {
@@ -486,7 +491,7 @@ private fun DramaSourceSheet(state: DramaHomeState, onDismiss: () -> Unit, onSel
                         Row(Modifier.fillMaxWidth().clip(shape)
                             .background(if (selected) palette.accentSoft else palette.card)
                             .border(1.dp, if (selected) palette.accent.copy(alpha = .45f) else Color.Transparent, shape)
-                            .clickable { onSelect(source.key) }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { onSelect(source.key) }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
                                 .background(if (selected) Brush.linearGradient(DramaGradient) else SolidColor(palette.fill)),
                                 contentAlignment = Alignment.Center) {

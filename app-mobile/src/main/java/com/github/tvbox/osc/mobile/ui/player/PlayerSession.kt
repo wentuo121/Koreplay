@@ -155,7 +155,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         private set
     var scale by mutableIntStateOf(Hawk.get<Int>(HawkConfig.PLAY_SCALE, 0))
         private set
-    var engine by mutableIntStateOf(Hawk.get<Int>(HawkConfig.PLAY_TYPE, 2))
+    var engine by mutableIntStateOf(2) // TV版无IJK
         private set
     /** 当前地址的解析器名，空 = 直连 */
     var parseFrom by mutableStateOf("")
@@ -616,7 +616,6 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         mediaRequest = request
         history = PlaybackHistory.Session(request)
         videoView.setProgressKey(progressKey(request))
-        android.util.Log.i("Tvbox-runtime", "echo-play-headers: " + request.headers)
         val playHeaders = HashMap(request.headers)
         if (!request.preloadCacheKey.isNullOrBlank() && engine != 1 && media3Available) {
             playHeaders[NextEpisodePrecacheBridge.HEADER_CACHE_KEY] = request.preloadCacheKey
@@ -948,6 +947,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
      * 所以记下进度，换完回到原位置。
      */
     fun updateEngine(type: Int) {
+        if (type == 1) return // TV版已删IJK
         if (type == engine) return
         engine = type
         Hawk.put(HawkConfig.PLAY_TYPE, type)
@@ -2032,6 +2032,90 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         introApplied = false
         outroStopped = skipOutro > 0 && duration > 0 && position >= duration - skipOutro * 1000L
         message = "已设置片头 ${skipIntro}s / 片尾 ${skipOutro}s"
+    }
+
+    // 蜂蜜TV逻辑：点按直接截取播放器实时位置（不读缓存的 position 状态，
+    // 也不做开关式清除）；片头只能在开头一段内设、片尾只能在结尾一段内设，
+    // 超出范围明确提示，绝不静默截断成 600 秒。长按清除，上下键 ±1 秒微调。
+    private fun opEdLimitMs(durationMs: Long): Long = when {
+        durationMs < 15 * 60_000L -> 3 * 60_000L
+        durationMs < 30 * 60_000L -> 6 * 60_000L
+        else -> 10 * 60_000L
+    }
+
+    private fun skipTimeText(seconds: Int): String =
+        "%02d:%02d".format(seconds / 60, seconds % 60)
+
+    /** 截取当前实时位置为片头结束点，同一部剧各集共用，下一集自动跳过 */
+    fun captureSkipIntro() {
+        val pos = videoView.currentPosition.coerceAtLeast(0L)
+        val dur = videoView.duration.coerceAtLeast(0L)
+        position = pos
+        if (dur > 0L) duration = dur
+        if (pos <= 0L || dur <= 0L) {
+            message = "还没开始播放，截取不到当前位置"
+            return
+        }
+        val limit = opEdLimitMs(dur)
+        if (pos > limit) {
+            message = "片头只能在前 ${limit / 60_000L} 分钟内设置，当前 ${skipTimeText((pos / 1000L).toInt())}"
+            return
+        }
+        val seconds = ((pos + 500L) / 1000L).toInt().coerceAtLeast(1)
+        setSkip(seconds, skipOutro)
+        message = "已设置跳过片头 ${skipTimeText(seconds)}，下一集自动跳过"
+    }
+
+    /** 截取当前实时剩余时长为片尾长度，同一部剧各集共用，下一集自动跳过 */
+    fun captureSkipOutro() {
+        val pos = videoView.currentPosition.coerceAtLeast(0L)
+        val dur = videoView.duration.coerceAtLeast(0L)
+        position = pos
+        if (dur > 0L) duration = dur
+        if (pos <= 0L || dur <= 0L || dur <= pos) {
+            message = "还没开始播放，截取不到当前位置"
+            return
+        }
+        val remain = dur - pos
+        val limit = opEdLimitMs(dur)
+        if (remain > limit) {
+            message = "片尾只能在最后 ${limit / 60_000L} 分钟内设置，当前还剩 ${skipTimeText((remain / 1000L).toInt())}"
+            return
+        }
+        val seconds = ((remain + 500L) / 1000L).toInt().coerceAtLeast(1)
+        setSkip(skipIntro, seconds)
+        // 刚在片尾起点设的，本集不立刻跳走，下一集到点自动跳
+        outroStopped = true
+        message = "已设置跳过片尾 ${skipTimeText(seconds)}，下一集自动跳；再点一次直接下一集"
+    }
+
+    /** 蜂蜜式上下键微调：上 +1 秒，下 -1 秒 */
+    fun adjustSkipIntro(deltaSeconds: Int) {
+        val next = (skipIntro + deltaSeconds).coerceIn(0, 600)
+        if (next == skipIntro) return
+        setSkip(next, skipOutro)
+        message = if (next > 0) "跳过片头 ${skipTimeText(next)}" else "已清除跳过片头"
+    }
+
+    fun adjustSkipOutro(deltaSeconds: Int) {
+        val next = (skipOutro + deltaSeconds).coerceIn(0, 600)
+        if (next == skipOutro) return
+        setSkip(skipIntro, next)
+        if (next > 0) outroStopped = true
+        message = if (next > 0) "跳过片尾 ${skipTimeText(next)}" else "已清除跳过片尾"
+    }
+
+    /** 蜂蜜式长按清除 */
+    fun clearSkipIntro() {
+        if (skipIntro <= 0) return
+        setSkip(0, skipOutro)
+        message = "已清除跳过片头"
+    }
+
+    fun clearSkipOutro() {
+        if (skipOutro <= 0) return
+        setSkip(skipIntro, 0)
+        message = "已清除跳过片尾"
     }
 
     fun updateRepeat(mode: RepeatMode) {

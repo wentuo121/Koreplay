@@ -1,9 +1,10 @@
 package com.github.tvbox.osc.mobile.ui.live
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,9 +43,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
@@ -56,11 +70,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.data.live.LiveEpgDay
 import com.github.tvbox.osc.mobile.data.live.LiveEpgDays
 import com.github.tvbox.osc.mobile.data.live.LiveEpgProgram
+import com.github.tvbox.osc.mobile.data.live.LiveChannel
 import com.github.tvbox.osc.mobile.data.live.LiveUiState
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
 import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
 import java.util.Date
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** 列表配色：竖屏走 App 主题，全屏抽屉走暗色 */
 data class LivePalette(
@@ -81,26 +99,28 @@ fun themePalette(): LivePalette {
     val s = MaterialTheme.colorScheme
     val wallpaper by WallpaperStore.state.collectAsStateWithLifecycle()
     val wallpaperActive = wallpaper.isActive
+    // 流畅版实心色板：原白8%~18%半透明叠层改 Material 实心容器色，滚动/焦点移动不再逐行 alpha 混合；
+    // 壁纸模式保留透明（壁纸功能路径不动）
     val railTint = when {
-        !wallpaperActive -> s.surfaceVariant.copy(alpha = 0.55f)
+        !wallpaperActive -> s.surfaceContainerHigh
         else -> Color.Transparent
     }
     val selectionTint = when {
-        !wallpaperActive -> s.primary.copy(alpha = 0.10f)
+        !wallpaperActive -> s.surfaceContainerHighest
         wallpaper.useLightText -> Color.White.copy(alpha = 0.16f)
         else -> Color.Black.copy(alpha = 0.12f)
     }
     return LivePalette(
-        surface = if (wallpaperActive) Color.Transparent else s.surface,
+        surface = if (wallpaperActive) Color.Transparent else s.surfaceContainerHighest,
         rail = railTint,
-        card = s.surfaceVariant.copy(alpha = 0.6f),
+        card = if (wallpaperActive) Color.White.copy(alpha = 0.11f) else s.surfaceContainerHigh,
         selected = selectionTint,
         accent = s.primary,
         onAccent = s.onPrimary,
         text = s.onSurface,
         textSub = s.onSurfaceVariant,
         textHint = s.outline,
-        line = s.outlineVariant.copy(alpha = 0.6f),
+        line = s.outlineVariant,
     )
 }
 
@@ -112,15 +132,15 @@ val DarkPalette: LivePalette
         if (com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current.brandColors) base
         else {
             val tones = com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones.current
-            base.copy(selected = tones.dark.copy(alpha = 0.16f), accent = tones.dark, onAccent = tones.onDark)
+            base.copy(accent = tones.dark, onAccent = tones.onDark)
         }
     }
 
 private val LiveDarkBase = LivePalette(
-    surface = Color.Transparent,
-    rail = Color.White.copy(alpha = 0.04f),
-    card = Color.White.copy(alpha = 0.06f),
-    selected = LiveDark.Accent.copy(alpha = 0.16f),
+    surface = Color(0xFF26313E),
+    rail = Color(0xFF11171F),
+    card = Color(0xFF1A222C),
+    selected = Color(0xFF26313E),
     accent = LiveDark.Accent,
     onAccent = Color(0xFF0B1220),
     text = LiveDark.Text,
@@ -146,15 +166,77 @@ fun ChannelBrowser(
     railWidth: Dp = 92.dp,
     bottomPadding: Dp = 12.dp,
     dense: Boolean = false,
+    /** TV 三栏骨架：显式左右换栏焦点链；手机/全屏抽屉传 false 保持原样 */
+    tvFocus: Boolean = false,
+    /** 频道栏右键去处，TV 三栏时由 LiveScreen 传入；镜像布局频道在最右，传 null 停住 */
+    rightFocus: FocusRequester? = null,
+    /** 分组栏左键去处（左栏预览/节目单），镜像布局时传入 */
+    leftFocus: FocusRequester? = null,
+    /** 频道栏落点（正在播/首行）：进页与全屏返回时 LiveScreen 用它恢复焦点 */
+    channelFocus: FocusRequester? = null,
+    /** 落点行焦点变化回报：LiveScreen 靠它确认焦点真落上、被导航抢走后补回 */
+    onChannelFocusChanged: ((Boolean) -> Unit)? = null,
+    /** 全屏时主列表常驻隐藏，跳动柱停动画免得在视频后空转 */
+    playingBarsAnimate: Boolean = true,
 ) {
+    // 分组栏每行一个请求器（0=我的收藏，其后各分组），频道栏左键回当前浏览分组行
+    val groupRequesters = remember(state.groups.size) { List(state.groups.size + 1) { FocusRequester() } }
+    val ownChannelTarget = remember { FocusRequester() }
+    val channelTarget = channelFocus ?: ownChannelTarget
+    val browseRow = if (state.browseGroup == FAVORITES_GROUP) 0 else state.browseGroup + 1
     Row(modifier) {
-        GroupRail(state, palette, onBrowseGroup, Modifier.width(railWidth).fillMaxHeight(), bottomPadding)
+        GroupRail(
+            state, palette, onBrowseGroup,
+            Modifier.width(railWidth).fillMaxHeight(), bottomPadding,
+            tvFocus = tvFocus,
+            requesters = groupRequesters,
+            rightFocus = channelTarget,
+            leftFocus = leftFocus,
+        )
         Box(Modifier.weight(1f).fillMaxHeight()) {
             if (state.browseLocked) {
                 LockedHint(palette, onUnlock = { onBrowseGroup(state.browseGroup) })
             } else {
-                ChannelList(state, palette, onSelectChannel, onToggleFavorite, bottomPadding, dense)
+                ChannelList(
+                    state, palette, onSelectChannel, onToggleFavorite, bottomPadding, dense,
+                    tvFocus = tvFocus,
+                    leftFocus = groupRequesters.getOrNull(browseRow),
+                    rightFocus = rightFocus,
+                    targetFocus = channelTarget,
+                    onTargetFocusChanged = onChannelFocusChanged,
+                    playingBarsAnimate = playingBarsAnimate,
+                )
             }
+        }
+    }
+}
+
+/**
+ * 长列表滚动规则（Koh 定版）：焦点停中间为标准，往下翻列表跟着滚（焦点不动、内容动），
+ * 翻到底（或顶）列表滚不动了焦点才接着往下（上）走。scrollToItem 把落点行对到视口
+ * 中间，靠近首尾时滚动量被列表自动钳制，焦点自然在视口内移动，不用另写分支。
+ * 首次进列表（last=-1）不滚，避免退全屏/开面板落焦时列表先跳一下；
+ * 之后列表内每次焦点移动都居中。瞬时滚动无动画，弱盒子不掉帧。
+ */
+@Composable
+private fun rememberCenterScroller(listState: LazyListState, enabled: Boolean): (Int) -> Unit {
+    val scope = rememberCoroutineScope()
+    val lastFocused = remember(listState) { intArrayOf(-1) }
+    val scrollJob = remember(listState) { arrayOfNulls<Job>(1) }
+    return remember(listState, enabled, scope) {
+        { row: Int ->
+            if (enabled && lastFocused[0] != -1 && lastFocused[0] != row) {
+                val info = listState.layoutInfo
+                val viewport = info.viewportEndOffset - info.viewportStartOffset
+                if (viewport > 0) {
+                    val itemSize = info.visibleItemsInfo.firstOrNull { it.index == row }?.size ?: 0
+                    val offset = -(viewport / 2 - itemSize / 2)
+                    // 长按连发时只认最后一次，免得排队滚动把列表拽回旧行
+                    scrollJob[0]?.cancel()
+                    scrollJob[0] = scope.launch { listState.scrollToItem(row, offset) }
+                }
+            }
+            lastFocused[0] = row
         }
     }
 }
@@ -166,70 +248,164 @@ private fun GroupRail(
     onBrowseGroup: (Int) -> Unit,
     modifier: Modifier,
     bottomPadding: Dp,
+    tvFocus: Boolean = false,
+    requesters: List<FocusRequester> = emptyList(),
+    rightFocus: FocusRequester? = null,
+    leftFocus: FocusRequester? = null,
 ) {
     val listState = rememberLazyListState()
     com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop(listState)
-    LaunchedEffect(state.groups) {
-        if (state.browseGroup > 2) listState.scrollToItem((state.browseGroup - 2).coerceAtLeast(0))
+    val centerRow = rememberCenterScroller(listState, tvFocus)
+    // 稳定回调：行组件参数不变时可跳过重组（父级每次重组新建 lambda 会让整列失效）
+    val latestBrowse by rememberUpdatedState(onBrowseGroup)
+    val stableBrowse = remember { { index: Int -> latestBrowse(index) } }
+    // 浏览分组被对齐到播放分组（全屏返回/面板打开）时把该组滚进可见区；
+    // 焦点在分组栏内逐行移动时该行本就可见，不滚、不和焦点抢滚动
+    LaunchedEffect(state.groups, state.browseGroup) {
+        val row = if (state.browseGroup == FAVORITES_GROUP) 0 else state.browseGroup + 1
+        val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == row }
+        if (!visible && row > 2) listState.scrollToItem((row - 2).coerceAtLeast(0))
     }
     LazyColumn(
-        modifier.background(palette.rail),
+        modifier.clip(RoundedCornerShape(18.dp)).background(palette.rail).border(1.dp, palette.line, RoundedCornerShape(18.dp)),
         state = listState,
         contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding),
     ) {
         item(key = "favorite-channels") {
-            Box(Modifier.fillMaxWidth().height(46.dp).clickable { onBrowseGroup(FAVORITES_GROUP) }, contentAlignment = Alignment.Center) {
-                Text("我的收藏", color = if (state.browseGroup == FAVORITES_GROUP) palette.accent else palette.textSub, fontSize = 13.sp)
-            }
-        }
-        itemsIndexed(state.groups, key = { i, g -> "$i:${g.name}" }) { index, group ->
-            val selected = index == state.browseGroup
-            val playing = index == state.playGroup
-            val bg by animateColorAsState(if (selected) palette.surface.takeIf { it.alpha > 0f } ?: palette.selected else Color.Transparent, label = "rail")
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(46.dp)
-                    .background(bg)
-                    .clickable { onBrowseGroup(index) },
+                    .height(if (tvFocus) 54.dp else 46.dp)
+                    .then(
+                        if (tvFocus) {
+                            Modifier
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .then(requesters.getOrNull(0)?.let { Modifier.focusRequester(it) } ?: Modifier)
+                                .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp)
+                                .focusProperties {
+                                    left = leftFocus ?: requesters.getOrNull(0) ?: FocusRequester.Default
+                                    if (rightFocus != null) right = rightFocus
+                                }
+                                .onFocusChanged {
+                                    if (it.isFocused) centerRow(0)
+                                    if (it.hasFocus && state.browseGroup != FAVORITES_GROUP) {
+                                        onBrowseGroup(FAVORITES_GROUP)
+                                    }
+                                }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .clickable { onBrowseGroup(FAVORITES_GROUP) },
                 contentAlignment = Alignment.Center,
             ) {
-                if (selected) {
-                    Box(
-                        Modifier
-                            .align(Alignment.CenterStart)
-                            .width(3.dp)
-                            .height(18.dp)
-                            .clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp))
-                            .background(palette.accent),
-                    )
-                }
-                Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = group.name,
-                        color = when {
-                            selected -> palette.text
-                            playing -> palette.accent
-                            else -> palette.textSub
-                        },
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 16.sp,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (state.isLocked(index)) {
-                        Spacer(Modifier.width(2.dp))
-                        Icon(Icons.Rounded.Lock, null, tint = palette.textHint, modifier = Modifier.size(11.dp))
-                    }
-                }
+                Text(
+                    "我的收藏",
+                    color = if (state.browseGroup == FAVORITES_GROUP) palette.text else palette.textSub,
+                    fontSize = if (tvFocus) 15.sp else 13.sp,
+                    fontWeight = if (state.browseGroup == FAVORITES_GROUP) FontWeight.Bold else FontWeight.Medium,
+                )
+            }
+        }
+        itemsIndexed(state.groups, key = { i, g -> "$i:${g.name}" }) { index, group ->
+            GroupRow(
+                name = group.name,
+                index = index,
+                selected = index == state.browseGroup,
+                playing = index == state.playGroup,
+                locked = state.isLocked(index),
+                palette = palette,
+                tvFocus = tvFocus,
+                requester = requesters.getOrNull(index + 1),
+                rightFocus = rightFocus,
+                leftFocus = leftFocus,
+                onBrowse = stableBrowse,
+                onFocused = centerRow,
+            )
+        }
+    }
+}
+
+/** 分组行：参数全为稳定值，浏览分组变化时只有新旧选中两行重组，其余跳过 */
+@Composable
+private fun GroupRow(
+    name: String,
+    index: Int,
+    selected: Boolean,
+    playing: Boolean,
+    locked: Boolean,
+    palette: LivePalette,
+    tvFocus: Boolean,
+    requester: FocusRequester?,
+    rightFocus: FocusRequester?,
+    leftFocus: FocusRequester? = null,
+    onBrowse: (Int) -> Unit,
+    onFocused: ((Int) -> Unit)? = null,
+) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(if (tvFocus) 54.dp else 46.dp)
+            .then(if (tvFocus) Modifier.padding(horizontal = 6.dp, vertical = 2.dp) else Modifier)
+            // 直接换色不做颜色动画：原 animateColorAsState 每次切分组逐帧重绘整行
+            .background(
+                if (selected) palette.surface.takeIf { it.alpha > 0f } ?: palette.selected else Color.Transparent,
+                if (tvFocus) RoundedCornerShape(12.dp) else RoundedCornerShape(0.dp),
+            )
+            .then(
+                if (tvFocus) {
+                    Modifier
+                        .then(requester?.let { Modifier.focusRequester(it) } ?: Modifier)
+                        .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp)
+                        .focusProperties {
+                            left = leftFocus ?: requester ?: FocusRequester.Default
+                            if (rightFocus != null) right = rightFocus
+                        }
+                        .onFocusChanged {
+                            if (it.isFocused) onFocused?.invoke(index + 1)
+                            // 焦点落到分组即换频道列表；加密分组只在确认时弹密码，不在路过时弹
+                            if (it.hasFocus && !selected && !locked) {
+                                onBrowse(index)
+                            }
+                        }
+                } else {
+                    Modifier
+                },
+            )
+            .clickable { onBrowse(index) },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .width(3.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp))
+                    .background(palette.accent),
+            )
+        }
+        Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = name,
+                color = if (selected) palette.text else palette.textSub,
+                fontSize = if (tvFocus) 15.sp else 13.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                lineHeight = 16.sp,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (locked) {
+                Spacer(Modifier.width(2.dp))
+                Icon(Icons.Rounded.Lock, null, tint = palette.textHint, modifier = Modifier.size(11.dp))
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChannelList(
     state: LiveUiState,
@@ -238,6 +414,12 @@ private fun ChannelList(
     onToggleFavorite: (Int, Int) -> Unit,
     bottomPadding: Dp,
     dense: Boolean,
+    tvFocus: Boolean = false,
+    leftFocus: FocusRequester? = null,
+    rightFocus: FocusRequester? = null,
+    targetFocus: FocusRequester? = null,
+    onTargetFocusChanged: ((Boolean) -> Unit)? = null,
+    playingBarsAnimate: Boolean = true,
 ) {
     val browsingFavorites = state.browseGroup == FAVORITES_GROUP
     val favorites = remember(browsingFavorites, state.groups, state.unlocked, state.favoriteKeys) {
@@ -245,18 +427,37 @@ private fun ChannelList(
     }
     val channelCount = if (browsingFavorites) favorites.size else state.browsing?.channels?.size ?: 0
     if (channelCount == 0) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(if (browsingFavorites) "点击频道右侧的爱心即可收藏" else "当前分组暂无频道", color = palette.textHint, fontSize = 13.sp)
+        // 空分组不吃焦点（原整块空区一个巨大白框）；焦点停在分组行，右键无频道可进
+        Box(
+            Modifier.fillMaxSize().padding(10.dp).focusProperties { canFocus = false },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(if (browsingFavorites) "暂无收藏频道" else "当前分组暂无频道", color = palette.textSub, fontSize = 13.sp)
         }
         return
     }
     val listState = rememberLazyListState()
     com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop(listState)
+    val centerRow = rememberCenterScroller(listState, tvFocus)
     val playingHere = state.browseGroup == state.playGroup
-    LaunchedEffect(state.browseGroup, state.groups) {
-        val target = if (playingHere) state.playChannel else 0
-        listState.scrollToItem((target - 2).coerceAtLeast(0))
+    val targetRow = when {
+        browsingFavorites -> favorites.indexOfFirst { it.first == state.playGroup && it.second == state.playChannel }
+            .takeIf { it >= 0 } ?: 0
+        playingHere -> state.playChannel.coerceIn(0, (channelCount - 1).coerceAtLeast(0))
+        else -> 0
     }
+    // 落点行必须真组合出来焦点才落得上：全屏上下切台时主列表常驻隐藏，
+    // 目标行滚出可见区就不再组合，退全屏请求焦点必然落空。目标不在可见区才滚，
+    // 用户在列表里手动移动焦点时目标行可见，不抢滚动。
+    LaunchedEffect(state.browseGroup, state.groups, targetRow) {
+        val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == targetRow }
+        if (!visible) listState.scrollToItem((targetRow - 2).coerceAtLeast(0))
+    }
+    val latestSelect by rememberUpdatedState(onSelectChannel)
+    val stableSelect = remember { { g: Int, c: Int -> latestSelect(g, c) } }
+    val latestFavorite by rememberUpdatedState(onToggleFavorite)
+    val stableFavorite = remember { { g: Int, c: Int -> latestFavorite(g, c) } }
+    val currentTitle = remember(state.programs) { state.currentProgram()?.title.orEmpty() }
     LazyColumn(
         Modifier.fillMaxSize(),
         state = listState,
@@ -264,81 +465,171 @@ private fun ChannelList(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         items(channelCount, key = { i ->
-            if (browsingFavorites) "fav:${favorites[i].first}:${favorites[i].second}" else "${state.browseGroup}:$i"
+            if (browsingFavorites) "fav:$i:${favorites.getOrNull(i)?.first}:${favorites.getOrNull(i)?.second}" else "${state.browseGroup}:$i"
         }) { row ->
-            val group = if (browsingFavorites) favorites[row].first else state.browseGroup
-            val index = if (browsingFavorites) favorites[row].second else row
-            val channel = state.groups[group].channels[index]
+            val group = if (browsingFavorites) favorites.getOrNull(row)?.first ?: return@items else state.browseGroup
+            val index = if (browsingFavorites) favorites.getOrNull(row)?.second ?: return@items else row
+            val channel = state.groups.getOrNull(group)?.channels?.getOrNull(index) ?: return@items
             val current = group == state.playGroup && index == state.playChannel
-            val bg by animateColorAsState(if (current) palette.selected else Color.Transparent, label = "ch")
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(bg)
-                    .clickable { onSelectChannel(group, index) }
-                    .padding(horizontal = 8.dp, vertical = if (dense) 6.dp else 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ChannelLogo(
-                    url = if (current) state.logo.ifBlank { channel.logo } else channel.logo,
-                    name = channel.name,
-                    height = if (dense) 28.dp else 32.dp,
-                    dark = state.darkLogo,
-                )
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (channel.numberLabel.isNotEmpty()) {
-                            Text(
-                                channel.numberLabel,
-                                color = if (current) palette.accent else palette.textHint,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text(
-                            channel.name,
-                            color = if (current) palette.accent else palette.text,
-                            fontSize = 13.5.sp,
-                            letterSpacing = (-0.2).sp,
-                            fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+            ChannelRow(
+                channel = channel,
+                group = group,
+                index = index,
+                logoUrl = if (current) state.logo.ifBlank { channel.logo } else channel.logo,
+                current = current,
+                favorite = state.favoriteKey(group, index) in state.favoriteKeys,
+                subTitle = if (current) currentTitle else "",
+                darkLogo = state.darkLogo,
+                palette = palette,
+                dense = dense,
+                tvFocus = tvFocus,
+                listRow = row,
+                onRowFocused = centerRow,
+                targetFocus = if (row == targetRow) targetFocus else null,
+                onTargetFocusChanged = if (row == targetRow) onTargetFocusChanged else null,
+                playingBarsAnimate = playingBarsAnimate,
+                leftFocus = leftFocus,
+                rightFocus = rightFocus,
+                onSelect = stableSelect,
+                onToggleFavorite = stableFavorite,
+            )
+        }
+    }
+}
+
+/**
+ * 频道行：固定行高 + 稳定参数。状态变化（EPG 到达/收藏/换台）时只有相关行重组，
+ * 不再整列失效；固定高也免了当前行副标题出现时整列跳动与逐行测量。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ChannelRow(
+    channel: LiveChannel,
+    group: Int,
+    index: Int,
+    logoUrl: String,
+    current: Boolean,
+    favorite: Boolean,
+    subTitle: String,
+    darkLogo: Boolean,
+    palette: LivePalette,
+    dense: Boolean,
+    tvFocus: Boolean,
+    listRow: Int = 0,
+    onRowFocused: ((Int) -> Unit)? = null,
+    targetFocus: FocusRequester?,
+    onTargetFocusChanged: ((Boolean) -> Unit)? = null,
+    playingBarsAnimate: Boolean = true,
+    leftFocus: FocusRequester?,
+    rightFocus: FocusRequester?,
+    onSelect: (Int, Int) -> Unit,
+    onToggleFavorite: (Int, Int) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(if (dense) 44.dp else if (tvFocus) 60.dp else 52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            // 直接换色不做颜色动画（原 animateColorAsState 逐帧重绘）
+            .background(if (current) palette.selected else Color.Transparent)
+            .then(
+                if (tvFocus) {
+                    Modifier
+                        .then(
+                            if (targetFocus != null) {
+                                Modifier.focusRequester(targetFocus)
+                            } else {
+                                Modifier
+                            },
                         )
-                        if (channel.urls.size > 1) {
-                            Spacer(Modifier.width(4.dp))
-                            TinyTag("${channel.urls.size}线", palette.textHint)
+                        .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp)
+                        .onFocusChanged { focusState ->
+                            if (focusState.isFocused) onRowFocused?.invoke(listRow)
+                            onTargetFocusChanged?.invoke(focusState.isFocused)
                         }
-                        if (channel.catchup != null) {
-                            Spacer(Modifier.width(4.dp))
-                            TinyTag("回看", palette.accent)
+                        .focusProperties {
+                            if (leftFocus != null) left = leftFocus
+                            if (rightFocus != null) right = rightFocus
                         }
-                    }
-                    val sub = if (current) state.currentProgram()?.title.orEmpty() else ""
-                    if (sub.isNotEmpty()) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            sub,
-                            color = palette.textSub,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        .onPreviewKeyEvent { e ->
+                            if (e.type == KeyEventType.KeyDown && e.key == Key.Menu) {
+                                onToggleFavorite(group, index); true
+                            } else false
+                        }
+                        // TV 无爱心按钮抢焦点：长按/菜单键频道行收藏/取消
+                        .combinedClickable(
+                            onClick = { onSelect(group, index) },
+                            onLongClick = { onToggleFavorite(group, index) },
                         )
-                    }
-                }
-                if (current) {
+                } else {
+                    Modifier.clickable { onSelect(group, index) }
+                },
+            )
+            .padding(horizontal = 8.dp, vertical = if (dense) 6.dp else if (tvFocus) 10.dp else 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ChannelLogo(
+            url = logoUrl,
+            name = channel.name,
+            height = if (dense) 28.dp else 32.dp,
+            dark = darkLogo,
+        )
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (channel.numberLabel.isNotEmpty()) {
+                    Text(
+                        channel.numberLabel,
+                        color = if (current) palette.accent else palette.textHint,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
                     Spacer(Modifier.width(6.dp))
-                    PlayingBars(palette.accent)
                 }
-                val favorite = state.favoriteKey(group, index) in state.favoriteKeys
-                IconButton(onClick = { onToggleFavorite(group, index) }, modifier = Modifier.size(36.dp)) {
-                    Icon(if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        if (favorite) "取消收藏${channel.name}" else "收藏${channel.name}",
-                        tint = if (favorite) palette.accent else palette.textHint, modifier = Modifier.size(20.dp))
+                Text(
+                    channel.name,
+                    color = if (current) palette.accent else palette.text,
+                    fontSize = if (tvFocus) 15.5.sp else 13.5.sp,
+                    letterSpacing = (-0.2).sp,
+                    fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (channel.urls.size > 1) {
+                    Spacer(Modifier.width(4.dp))
+                    TinyTag("${channel.urls.size}线", palette.textHint)
                 }
+                if (channel.catchup != null) {
+                    Spacer(Modifier.width(4.dp))
+                    TinyTag("回看", palette.accent)
+                }
+            }
+            if (subTitle.isNotEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    subTitle,
+                    color = palette.textSub,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (current) {
+            Spacer(Modifier.width(6.dp))
+            PlayingBars(palette.accent, animate = playingBarsAnimate)
+        }
+        if (tvFocus) {
+            if (favorite) {
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Rounded.Favorite, "已收藏", tint = palette.accent, modifier = Modifier.size(18.dp))
+            }
+        } else {
+            IconButton(onClick = { onToggleFavorite(group, index) }, modifier = Modifier.size(36.dp)) {
+                Icon(if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    if (favorite) "取消收藏${channel.name}" else "收藏${channel.name}",
+                    tint = if (favorite) palette.accent else palette.textHint, modifier = Modifier.size(20.dp))
             }
         }
     }
@@ -380,6 +671,9 @@ fun LineList(
     palette: LivePalette,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** 全屏抽屉里遥控选线路：白焦点 + 打开时落当前线路行 */
+    tvFocus: Boolean = false,
+    targetFocus: FocusRequester? = null,
 ) {
     val channel = state.channel
     if (channel == null || channel.urls.isEmpty()) {
@@ -393,7 +687,7 @@ fun LineList(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        itemsIndexed(channel.urls) { index, url ->
+        itemsIndexed(channel.urls, key = { index, url -> "$index:$url" }) { index, url ->
             val current = index == state.playLine
             Row(
                 Modifier
@@ -401,6 +695,15 @@ fun LineList(
                     .clip(RoundedCornerShape(14.dp))
                     .background(if (current) palette.selected else palette.card)
                     .then(if (current) Modifier.border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(14.dp)) else Modifier)
+                    .then(
+                        if (tvFocus) {
+                            Modifier
+                                .then(if (current && targetFocus != null) Modifier.focusRequester(targetFocus) else Modifier)
+                                .tvFocusHighlight(RoundedCornerShape(14.dp), scaleAmount = 1f, outlineInset = 2.dp)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .clickable { onSelect(index) }
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -454,7 +757,11 @@ private fun lineHost(url: String): String {
  */
 @Composable
 fun ProgramList(
-    state: LiveUiState,
+    programs: List<LiveEpgProgram>,
+    epgLoading: Boolean,
+    epgDay: String,
+    replay: LiveEpgProgram?,
+    supportsCatchup: Boolean,
     palette: LivePalette,
     replayReason: (LiveEpgProgram) -> String,
     onReplay: (LiveEpgProgram) -> Unit,
@@ -462,11 +769,17 @@ fun ProgramList(
     onSelectDay: (String) -> Unit,
     modifier: Modifier = Modifier,
     bottomPadding: Dp = 8.dp,
+    /** TV 三栏右栏：节目行可聚焦、左键回频道栏；手机/抽屉传 false 保持原样 */
+    tvFocus: Boolean = false,
+    /** 节目单落点（直播中/回看中那行），分组栏左键落这里 */
+    firstFocus: FocusRequester? = null,
+    leftFocus: FocusRequester? = null,
+    /** 节目行右键去处（右栏频道），镜像布局时传入 */
+    rightFocus: FocusRequester? = null,
 ) {
-    val programs = state.programs
     if (programs.isEmpty()) {
         Box(modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-            if (state.epgLoading) {
+            if (epgLoading) {
                 CircularProgressIndicator(Modifier.size(26.dp), color = palette.accent, strokeWidth = 2.4.dp)
             } else {
                 Text("当前线路暂无可展示的节目单", color = palette.textHint, fontSize = 13.sp)
@@ -477,21 +790,34 @@ fun ProgramList(
     val today = remember(programs) { Date() }
     val days = remember(programs) { LiveEpgDays.groups(programs) }
     // 没选过、或选中的那天这个频道没节目，就先看最新的一天
-    val selected = state.epgDay.takeIf { key -> days.any { it.key == key } }
+    val selected = epgDay.takeIf { key -> days.any { it.key == key } }
         ?: days.firstOrNull()?.key
         ?: LiveEpgDays.key(today)
 
+    val latestReplay by rememberUpdatedState(onReplay)
+    val stableReplay = remember { { program: LiveEpgProgram -> latestReplay(program) } }
+    val latestResume by rememberUpdatedState(onResumeLive)
+    val stableResume = remember { { latestResume() } }
+    val latestSelectDay by rememberUpdatedState(onSelectDay)
+    val stableSelectDay = remember { { day: String -> latestSelectDay(day) } }
+    val latestReason by rememberUpdatedState(replayReason)
+    val stableReason = remember { { program: LiveEpgProgram -> latestReason(program) } }
     Column(modifier.fillMaxSize()) {
-        DayBar(days, selected, today, palette, onSelect = onSelectDay)
+        DayBar(days, selected, today, palette, onSelect = stableSelectDay, tvFocus = tvFocus, leftFocus = leftFocus, rightFocus = rightFocus)
         ProgramTimeline(
             day = days.first { it.key == selected },
             today = today,
-            state = state,
+            replay = replay,
+            supportsCatchup = supportsCatchup,
             palette = palette,
-            replayReason = replayReason,
-            onReplay = onReplay,
-            onResumeLive = onResumeLive,
+            replayReason = stableReason,
+            onReplay = stableReplay,
+            onResumeLive = stableResume,
             bottomPadding = bottomPadding,
+            tvFocus = tvFocus,
+            firstFocus = firstFocus,
+            leftFocus = leftFocus,
+            rightFocus = rightFocus,
         )
     }
 }
@@ -503,13 +829,28 @@ private fun DayBar(
     today: Date,
     palette: LivePalette,
     onSelect: (String) -> Unit,
+    tvFocus: Boolean = false,
+    leftFocus: FocusRequester? = null,
+    rightFocus: FocusRequester? = null,
 ) {
     LazyRow(
-        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp),
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = if (tvFocus) 4.dp else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        items(days, key = { it.key }) { day ->
-            OptionChip(LiveEpgDays.label(day.key, today), day.key == selected, palette) { onSelect(day.key) }
+        itemsIndexed(days, key = { _, day -> day.key }) { index, day ->
+            OptionChip(
+                LiveEpgDays.label(day.key, today), day.key == selected, palette,
+                modifier = if (tvFocus) {
+                    Modifier
+                        .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp)
+                        .focusProperties {
+                            if (index == 0 && leftFocus != null) left = leftFocus
+                            if (index == days.lastIndex && rightFocus != null) right = rightFocus
+                        }
+                } else {
+                    Modifier
+                },
+            ) { onSelect(day.key) }
         }
     }
 }
@@ -518,20 +859,25 @@ private fun DayBar(
 private fun ProgramTimeline(
     day: LiveEpgDay,
     today: Date,
-    state: LiveUiState,
+    replay: LiveEpgProgram?,
+    supportsCatchup: Boolean,
     palette: LivePalette,
     replayReason: (LiveEpgProgram) -> String,
     onReplay: (LiveEpgProgram) -> Unit,
     onResumeLive: () -> Unit,
     bottomPadding: Dp,
+    tvFocus: Boolean = false,
+    firstFocus: FocusRequester? = null,
+    leftFocus: FocusRequester? = null,
+    rightFocus: FocusRequester? = null,
 ) {
     val programs = day.programs
     val listState = rememberLazyListState()
     com.github.tvbox.osc.mobile.ui.adaptive.NavigationScrollToTop(listState)
-    val target = remember(day.key, programs, state.replay) {
+    val target = remember(day.key, programs, replay) {
         when {
             day.key != LiveEpgDays.key(today) -> 0
-            state.replay != null -> programs.indexOfFirst { it == state.replay }.coerceAtLeast(0)
+            replay != null -> programs.indexOfFirst { it == replay }.coerceAtLeast(0)
             else -> programs.indexOfFirst { it.isCurrent(today) }.takeIf { it >= 0 }
                 ?: programs.indexOfFirst { it.isUpcoming(today) }.takeIf { it >= 0 }
                 ?: programs.lastIndex.coerceAtLeast(0)
@@ -544,26 +890,48 @@ private fun ProgramTimeline(
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        itemsIndexed(programs) { _, program ->
-            ProgramRow(state, program, today, palette, replayReason, onReplay, onResumeLive)
+        itemsIndexed(programs, key = { _, program -> "${program.start.time}:${program.title}" }) { index, program ->
+            val current = program.isCurrent(today)
+            ProgramRow(
+                program = program,
+                now = today,
+                current = current,
+                upcoming = program.isUpcoming(today),
+                replaying = replay == program,
+                canReplay = supportsCatchup && replayReason(program).isEmpty(),
+                hasReplay = replay != null,
+                supportsCatchup = supportsCatchup,
+                palette = palette,
+                onReplay = onReplay,
+                onResumeLive = onResumeLive,
+                tvFocus = tvFocus,
+                focusRequester = if (index == target) firstFocus else null,
+                leftFocus = leftFocus,
+                rightFocus = rightFocus,
+            )
         }
     }
 }
 
 @Composable
 private fun ProgramRow(
-    state: LiveUiState,
     program: LiveEpgProgram,
     now: Date,
+    current: Boolean,
+    upcoming: Boolean,
+    replaying: Boolean,
+    canReplay: Boolean,
+    hasReplay: Boolean,
+    supportsCatchup: Boolean,
     palette: LivePalette,
-    replayReason: (LiveEpgProgram) -> String,
     onReplay: (LiveEpgProgram) -> Unit,
     onResumeLive: () -> Unit,
+    tvFocus: Boolean = false,
+    focusRequester: FocusRequester? = null,
+    leftFocus: FocusRequester? = null,
+    rightFocus: FocusRequester? = null,
 ) {
-    val current = program.isCurrent(now)
-    val upcoming = program.isUpcoming(now)
-    val replaying = state.replay == program
-    val canReplay = state.supportsCatchup && replayReason(program).isEmpty()
+    val selfFocus = remember { FocusRequester() }
     val barColor = when {
         replaying || current -> palette.accent
         upcoming -> palette.textHint.copy(alpha = 0.5f)
@@ -573,15 +941,29 @@ private fun ProgramRow(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(
-                when {
-                    replaying -> palette.selected
-                    current -> palette.selected.copy(alpha = palette.selected.alpha * 0.7f)
-                    else -> Color.Transparent
+            // 实心行底（原白6%~16%半透明逐行混合）
+            .background(if (replaying || current) palette.selected else palette.card)
+            .then(
+                if (tvFocus) {
+                    Modifier
+                        .focusRequester(focusRequester ?: selfFocus)
+                        .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp)
+                        .focusProperties {
+                            // 镜像布局：左栏节目单左键停住、右键回频道；旧布局传 leftFocus 则左键回频道
+                            if (rightFocus != null) { left = focusRequester ?: selfFocus; right = rightFocus }
+                            else { if (leftFocus != null) left = leftFocus; right = focusRequester ?: selfFocus }
+                        }
+                } else {
+                    Modifier
                 },
             )
-            .clickable(enabled = canReplay || (current && state.replay != null)) {
-                if (current && state.replay != null && !canReplay) onResumeLive() else onReplay(program)
+            // TV 上每行都可停焦点看节目单；不可回看的行确认无动作，不改变原回看逻辑
+            .clickable(enabled = tvFocus || canReplay || (current && hasReplay)) {
+                when {
+                    canReplay -> onReplay(program)
+                    current && hasReplay -> onResumeLive()
+                    else -> Unit
+                }
             }
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -635,7 +1017,7 @@ private fun ProgramRow(
                 )
             }
         }
-        if (state.supportsCatchup) {
+        if (supportsCatchup) {
             Spacer(Modifier.width(8.dp))
             val label = when {
                 replaying -> "回看中"
@@ -709,6 +1091,7 @@ fun LiveSettingsContent(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(palette.card)
+                    .tvFocusHighlight(RoundedCornerShape(16.dp), scaleAmount = 1f, outlineInset = 2.dp)
                     .clickable(onClick = onCopyUrl)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -772,25 +1155,23 @@ private fun Segmented(labels: List<String>, selected: Int, palette: LivePalette,
             .fillMaxWidth()
             .height(36.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (dark) Color.White.copy(alpha = 0.06f) else palette.line.copy(alpha = 0.55f))
+            .background(palette.card)
             .padding(3.dp),
     ) {
         labels.forEachIndexed { i, label ->
             val on = i == selected
-            val bg by animateColorAsState(
-                when {
-                    !on -> Color.Transparent
-                    dark -> palette.accent.copy(alpha = 0.9f)
-                    else -> palette.surface
-                },
-                label = "seg",
-            )
+            val bg = when {
+                !on -> Color.Transparent
+                dark -> palette.accent
+                else -> palette.surface
+            }
             Box(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(8.dp))
                     .background(bg)
+                    .tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 1.dp)
                     .clickable { onSelect(i) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -811,13 +1192,19 @@ private fun Segmented(labels: List<String>, selected: Int, palette: LivePalette,
 }
 
 @Composable
-fun OptionChip(label: String, selected: Boolean, palette: LivePalette, onClick: () -> Unit) {
+fun OptionChip(
+    label: String,
+    selected: Boolean,
+    palette: LivePalette,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     Text(
         label,
         color = if (selected) palette.onAccent else palette.text,
         fontSize = 13.sp,
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) palette.accent else palette.card)
             .clickable(onClick = onClick)
@@ -827,3 +1214,5 @@ fun OptionChip(label: String, selected: Boolean, palette: LivePalette, onClick: 
 
 internal fun formatSpeed(v: Float): String =
     (if (v == v.toInt().toFloat()) v.toInt().toString() else v.toString().trimEnd('0')) + "x"
+
+private fun Modifier.focusableEmpty(): Modifier = this.focusable()

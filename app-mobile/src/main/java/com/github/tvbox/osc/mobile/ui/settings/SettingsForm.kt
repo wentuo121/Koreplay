@@ -54,6 +54,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.github.tvbox.osc.mobile.ui.component.tvReadableScroll
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
@@ -120,7 +122,8 @@ fun SettingsFormDialog(
                         .heightIn(max = (screenHeight - 48).coerceAtLeast(320).dp)
                         .shadow(24.dp, CardShape, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.28f))
                         .clip(CardShape)
-                        .background(scheme.surface)
+                        .background(Color(0xFF23233F))
+                        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha=0.10f), Color.Transparent), endY = 420f))
                         .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.07f), Color.Transparent), endY = 420f))
                         .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), CardShape),
                 ) {
@@ -144,9 +147,12 @@ fun SettingsFormDialog(
                         }
                         Box(
                             Modifier
-                                .size(36.dp)
+                                .size(38.dp)
+                                .tvFocusHighlight(RoundedCornerShape(50), scaleAmount = 1f)
                                 .clip(RoundedCornerShape(50))
-                                .clickable(enabled = !loading, onClick = onDismiss),
+                                .clickable(enabled = !loading, indication = null,
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                    onClick = onDismiss),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(Icons.Rounded.Close, "关闭", tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
@@ -158,6 +164,7 @@ fun SettingsFormDialog(
                     Box(Modifier.weight(1f, fill = false)) {
                         Column(
                             Modifier
+                                .tvReadableScroll(scroll)
                                 .verticalScroll(scroll)
                                 .padding(horizontal = 22.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -187,14 +194,14 @@ fun SettingsFormDialog(
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.dp, scheme.outlineVariant),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.onSurface),
-                            modifier = Modifier.weight(1f).height(50.dp),
+                            modifier = Modifier.weight(1f).height(50.dp).tvFocusHighlight(RoundedCornerShape(16.dp), scaleAmount = 1f),
                         ) { Text(dismissText, fontSize = 15.sp, fontWeight = FontWeight.Medium) }
                         Button(
                             onClick = onConfirm,
                             enabled = confirmEnabled && !loading,
                             shape = RoundedCornerShape(16.dp),
                             contentPadding = PaddingValues(horizontal = 16.dp),
-                            modifier = Modifier.weight(1.4f).height(50.dp),
+                            modifier = Modifier.weight(1.4f).height(50.dp).tvFocusHighlight(RoundedCornerShape(16.dp), scaleAmount = 1f),
                         ) {
                             if (loading) {
                                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = scheme.onPrimary)

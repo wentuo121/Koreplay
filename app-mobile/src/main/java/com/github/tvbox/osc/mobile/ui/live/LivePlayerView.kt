@@ -7,14 +7,20 @@ import android.media.AudioManager
 import android.os.BatteryManager
 import android.view.ViewGroup
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -74,7 +80,10 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -84,6 +93,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -104,6 +117,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.github.tvbox.osc.mobile.data.live.LiveEpgProgram
 import com.github.tvbox.osc.mobile.data.live.LiveNotice
 import com.github.tvbox.osc.mobile.data.live.LiveUiState
+import com.github.tvbox.osc.mobile.ui.component.TvFocusMemory
+import com.github.tvbox.osc.mobile.ui.player.PlayerDimOverlay
 import com.github.tvbox.osc.mobile.ui.player.rememberPlayerBrightness
 import kotlinx.coroutines.delay
 import xyz.doikki.videoplayer.player.VideoView
@@ -159,12 +174,66 @@ fun LivePlayerView(
     var seekPreview by remember { mutableFloatStateOf(-1f) }
     var interact by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
+    // 全屏根焦点：确认/上下键都挂在根节点预览事件上，根没焦点遥控全失效。
+    // 注册进 TvFocusMemory：根拿到焦点即推进 focusGeneration，作废 350ms 延迟恢复，
+    // 不让它在进全屏/关面板后把焦点抢回旧节点（原根节点没登记，恢复照常触发）。
+    val rootFocus = remember { FocusRequester() }
+    val rootFocusKey = remember { Any() }
+    var rootFocused by remember { mutableStateOf(false) }
+    var rootHasFocus by remember { mutableStateOf(false) }
+    val rootHasFocusNow by rememberUpdatedState(rootHasFocus)
+    DisposableEffect(rootFocusKey) {
+        TvFocusMemory.register(rootFocusKey, rootFocus)
+        onDispose { TvFocusMemory.disposed(rootFocusKey) }
+    }
+    // 进全屏 / 关面板：焦点回根。等一帧让隐藏列表 canFocus=false 与抽屉移除先生效，
+    // 原固定等 120ms 期间按键全丢、且延迟恢复有机会先抢。已有子节点焦点（底栏钮）不抢。
+    LaunchedEffect(fullscreen, panel) {
+        if (!fullscreen || panel != FullPanel.None) return@LaunchedEffect
+        repeat(4) {
+            withFrameNanos { }
+            if (rootHasFocusNow) return@LaunchedEffect
+            if (runCatching { rootFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+            delay(60)
+        }
+    }
+    // 底栏自动隐藏时焦点钮随之移除，焦点回根，上下/确认才继续有效
+    LaunchedEffect(fullscreen, controls, panel) {
+        if (!fullscreen || controls || panel != FullPanel.None) return@LaunchedEffect
+        repeat(4) {
+            withFrameNanos { }
+            if (rootHasFocusNow) return@LaunchedEffect
+            if (runCatching { rootFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+            delay(60)
+        }
+    }
+    // 切台横幅：频道号+台名，静态实心，2.6s 自动消失；只在全屏切台时出现
+    var bannerChannel by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var seenChannel by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    LaunchedEffect(state.playGroup, state.playChannel, fullscreen) {
+        val current = state.playGroup to state.playChannel
+        if (current.first < 0 || current.second < 0) return@LaunchedEffect
+        val previous = seenChannel
+        seenChannel = current
+        if (!fullscreen) {
+            bannerChannel = null
+            return@LaunchedEffect
+        }
+        if (previous != null && previous != current) {
+            bannerChannel = current
+            delay(2600)
+            if (bannerChannel == current) bannerChannel = null
+        }
+    }
 
     LaunchedEffect(fullscreen) {
         controls = true
         if (!fullscreen) {
             locked = false
             panel = FullPanel.None
+            // 根焦点修饰符随全屏分支移除，回调未必补发失焦，清掉残留免得下次进全屏误判已有焦点
+            rootFocused = false
+            rootHasFocus = false
         }
     }
     LaunchedEffect(controls, interact, panel, seekPreview, player.playing) {
@@ -188,9 +257,60 @@ fun LivePlayerView(
             player.playState == VideoView.STATE_BUFFERING ||
             player.playState == VideoView.STATE_IDLE
         )
-    val hasTimeline = player.duration > 1000
+    // derivedStateOf：原直接读 duration，1s ticker 每次变化整棵播放器控件树重组；现在只在有/无时间轴翻转时
+    val hasTimeline by remember(player) { derivedStateOf { player.duration > 1000 } }
 
-    Box(modifier.background(Color.Black)) {
+    Box(
+        modifier.background(Color.Black)
+            .then(
+                if (fullscreen) {
+                    Modifier
+                        .focusRequester(rootFocus)
+                        .onFocusChanged {
+                            rootFocused = it.isFocused
+                            rootHasFocus = it.hasFocus
+                            if (it.isFocused) TvFocusMemory.focused(rootFocusKey)
+                        }
+                        .onPreviewKeyEvent { e ->
+                            // 预览事件先于焦点子节点：面板开着时放行给面板，锁定放行给解锁钮；
+                            // 其余确认/上下在根上截住。原确认只在 rootFocused 时切换底栏、
+                            // 底栏钮聚焦时被按钮点击吞掉，频道面板永远唤不出。
+                            if (e.type != KeyEventType.KeyDown || panel != FullPanel.None || locked) false
+                            else when (e.key) {
+                                Key.Menu -> { controls = !controls; interact++; true }
+                                // 确认唤频道/线路/节目单面板；只有焦点已进底栏钮（底栏可见且根失焦）
+                                // 时放行让按钮被点击，底栏隐藏时确认必开面板
+                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter ->
+                                    if (!controls || rootFocused) {
+                                        panel = FullPanel.Channels; controls = false; interact++; true
+                                    } else false
+                                // 上下恒切台（原底栏可见时放行成焦点移动，看着像切不了台）
+                                Key.DirectionUp -> {
+                                    if (actions.canPrevious()) actions.previous(); interact++; true
+                                }
+                                Key.DirectionDown -> {
+                                    if (actions.canNext()) actions.next(); interact++; true
+                                }
+                                Key.DirectionLeft ->
+                                    if (!controls && state.lineCount > 1) {
+                                        actions.selectLine((state.playLine - 1 + state.lineCount) % state.lineCount); interact++; true
+                                    } else false
+                                Key.DirectionRight ->
+                                    if (!controls && state.lineCount > 1) {
+                                        actions.selectLine((state.playLine + 1) % state.lineCount); interact++; true
+                                    } else false
+                                Key.ChannelUp -> { if (actions.canPrevious()) actions.previous(); interact++; true }
+                                Key.ChannelDown -> { if (actions.canNext()) actions.next(); interact++; true }
+                                Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> { player.togglePlay(); controls = true; interact++; true }
+                                else -> false
+                            }
+                        }
+                        .focusable()
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
         AndroidView(
             factory = {
                 (player.host.parent as? ViewGroup)?.removeView(player.host)
@@ -199,6 +319,9 @@ fun LivePlayerView(
             },
             modifier = Modifier.fillMaxSize(),
         )
+
+        // TV 亮度遮罩：盖视频不盖控件，手机上不渲染
+        PlayerDimOverlay()
 
         GestureLayer(
             player = player,
@@ -263,8 +386,8 @@ fun LivePlayerView(
                 )
                 AnimatedVisibility(
                     visible = locked && controls,
-                    enter = fadeIn(tween(180)),
-                    exit = fadeOut(tween(180)),
+                    enter = EnterTransition.None,
+                    exit = ExitTransition.None,
                     modifier = Modifier.align(Alignment.CenterStart),
                 ) {
                     Row(
@@ -291,11 +414,17 @@ fun LivePlayerView(
                     panel = panel,
                     onPanel = { panel = it },
                     actions = actions,
+                    onFocusFallback = { runCatching { rootFocus.requestFocus() } },
                 )
             } else {
                 InlineChrome(player, state, controls, actions, onCast = onOpenCast)
             }
             NoticePill(state.notice, fullscreen, Modifier.align(Alignment.TopCenter))
+            if (fullscreen && panel == FullPanel.None &&
+                bannerChannel == (state.playGroup to state.playChannel)
+            ) {
+                ChannelBanner(state, Modifier.align(Alignment.TopStart))
+            }
         }
     }
 }
@@ -305,7 +434,7 @@ fun LivePlayerView(
 /** 竖屏内嵌：频道信息已在播放器下方，这里只留播放器本身的控件 */
 @Composable
 private fun InlineChrome(player: LivePlayer, state: LiveUiState, visible: Boolean, actions: LiveActions, onCast: () -> Unit) {
-    AnimatedVisibility(visible = visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+    AnimatedVisibility(visible = visible, enter = EnterTransition.None, exit = ExitTransition.None) {
         Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier
@@ -319,8 +448,7 @@ private fun InlineChrome(player: LivePlayer, state: LiveUiState, visible: Boolea
             ) {
                 LiveBadge(replay = state.replay != null)
                 Spacer(Modifier.weight(1f))
-                val meta = listOf(player.videoSize, formatNetSpeed(player.tcpSpeed)).filter { it.isNotEmpty() }.joinToString("  ")
-                if (meta.isNotEmpty()) Text(meta, color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                InlineMetaText(player)
             }
             Box(
                 Modifier
@@ -350,6 +478,13 @@ private fun InlineChrome(player: LivePlayer, state: LiveUiState, visible: Boolea
     }
 }
 
+/** 网速/分辨率小文本：1s ticker 只重组这一行，不连带整个内嵌控件层 */
+@Composable
+private fun InlineMetaText(player: LivePlayer) {
+    val meta = listOf(player.videoSize, formatNetSpeed(player.tcpSpeed)).filter { it.isNotEmpty() }.joinToString("  ")
+    if (meta.isNotEmpty()) Text(meta, color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+}
+
 // ---------------------------------------------------------------- 全屏
 
 @Composable
@@ -375,7 +510,7 @@ private fun FullscreenChrome(
 ) {
     val side = sideInset()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    AnimatedVisibility(visible = visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+    AnimatedVisibility(visible = visible, enter = EnterTransition.None, exit = ExitTransition.None) {
         Box(Modifier.fillMaxSize()) {
             // 顶部
             Box(
@@ -573,23 +708,65 @@ private fun BatteryGlyph(level: Int, charging: Boolean) {
 }
 
 @Composable
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 private fun FullscreenDrawers(
     state: LiveUiState,
     panel: FullPanel,
     onPanel: (FullPanel) -> Unit,
     actions: LiveActions,
+    /** 面板内无落点（设置/空节目单）时焦点回全屏根，方向键再几何进面板，不至无焦点 */
+    onFocusFallback: () -> Unit = {},
 ) {
     var lastLeft by remember { mutableStateOf(FullPanel.Channels) }
     if (panel == FullPanel.Channels || panel == FullPanel.Lines || panel == FullPanel.Programs) lastLeft = panel
     val leftOpen = panel == FullPanel.Channels || panel == FullPanel.Lines || panel == FullPanel.Programs
     val rightOpen = panel == FullPanel.Settings
     val side = sideInset()
+    // 面板落点：频道=当前频道行、线路=当前线路、节目单=直播中那行。
+    // 原抽屉里 ChannelBrowser/ProgramList 没开 tvFocus、没人请求焦点，
+    // 焦点留在全屏根上，上下键只能靠几何猜、行上还没有白框。
+    val channelFocus = remember { FocusRequester() }
+    val lineFocus = remember { FocusRequester() }
+    val programFocus = remember { FocusRequester() }
+    val latestState by rememberUpdatedState(state)
+    var previousPanel by remember { mutableStateOf(FullPanel.None) }
+    LaunchedEffect(panel) {
+        val opening = previousPanel == FullPanel.None && panel != FullPanel.None
+        previousPanel = panel
+        if (!opening) return@LaunchedEffect
+        val target = when (panel) {
+            FullPanel.Channels -> {
+                // 先把浏览分组对齐正在播分组，落点行才是当前频道而不是别的组首行
+                val st = latestState
+                if (st.playGroup >= 0 && st.browseGroup != st.playGroup && !st.isLocked(st.playGroup)) {
+                    actions.browseGroup(st.playGroup)
+                }
+                channelFocus
+            }
+            FullPanel.Lines -> lineFocus
+            FullPanel.Programs -> programFocus
+            else -> {
+                withFrameNanos { }
+                onFocusFallback()
+                return@LaunchedEffect
+            }
+        }
+        // 抽屉首帧列表从第0行组合、滚动到落点行后该行才存在，请求要等它组合出来；
+        // 落上即停（行上白框+TvFocusMemory 登记），上限约 0.6s 不空转
+        repeat(12) {
+            withFrameNanos { }
+            if (runCatching { target.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+            delay(50)
+        }
+        onFocusFallback()
+    }
 
-    AnimatedVisibility(visible = leftOpen || rightOpen, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+    AnimatedVisibility(visible = leftOpen || rightOpen, enter = EnterTransition.None, exit = ExitTransition.None) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.28f))
+                .focusProperties { canFocus = false }
+                // 无半透明遮罩层：原全屏黑28%盖在视频上逐帧混合，抽屉本身已是实心面板
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onPanel(FullPanel.None) },
         )
     }
@@ -597,8 +774,7 @@ private fun FullscreenDrawers(
         val width = (maxWidth * 0.46f).coerceIn(320.dp, 440.dp)
         AnimatedVisibility(
             visible = leftOpen,
-            enter = slideInHorizontally(tween(240)) { -it } + fadeIn(tween(240)),
-            exit = slideOutHorizontally(tween(200)) { -it } + fadeOut(tween(200)),
+            enter = EnterTransition.None, exit = ExitTransition.None,
             modifier = Modifier.align(Alignment.CenterStart),
         ) {
             Column(
@@ -607,6 +783,9 @@ private fun FullscreenDrawers(
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp))
                     .background(LiveDark.Panel)
+                    .focusGroup().focusProperties { exit = { FocusRequester.Cancel } }
+                    // 只挡触摸穿透到遮罩，不许整块抽屉吃焦点（原 clickable 让焦点落整块、确认无动作）
+                    .focusProperties { canFocus = false }
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                     .padding(start = side + 10.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
             ) {
@@ -621,6 +800,7 @@ private fun FullscreenDrawers(
                         tint = LiveDark.TextSub,
                         modifier = Modifier
                             .clip(CircleShape)
+                            .tvFocusHighlight(CircleShape, scaleAmount = 1f, outlineInset = 1.dp)
                             .clickable { onPanel(FullPanel.None) }
                             .padding(6.dp)
                             .size(20.dp),
@@ -632,9 +812,13 @@ private fun FullscreenDrawers(
                         FullPanel.Lines -> LineList(state, DarkPalette, {
                             actions.selectLine(it)
                             onPanel(FullPanel.None)
-                        }, Modifier.fillMaxSize())
+                        }, Modifier.fillMaxSize(), tvFocus = true, targetFocus = lineFocus)
                         FullPanel.Programs -> ProgramList(
-                            state = state,
+                            programs = state.programs,
+                            epgLoading = state.epgLoading,
+                            epgDay = state.epgDay,
+                            replay = state.replay,
+                            supportsCatchup = state.supportsCatchup,
                             palette = DarkPalette,
                             replayReason = actions.replayReason,
                             onReplay = {
@@ -647,6 +831,8 @@ private fun FullscreenDrawers(
                             },
                             onSelectDay = actions.selectEpgDay,
                             modifier = Modifier.fillMaxSize(),
+                            tvFocus = true,
+                            firstFocus = programFocus,
                         )
                         else -> ChannelBrowser(
                             state = state,
@@ -660,6 +846,8 @@ private fun FullscreenDrawers(
                             modifier = Modifier.fillMaxSize(),
                             railWidth = 96.dp,
                             dense = true,
+                            tvFocus = true,
+                            channelFocus = channelFocus,
                         )
                     }
                 }
@@ -667,8 +855,7 @@ private fun FullscreenDrawers(
         }
         AnimatedVisibility(
             visible = rightOpen,
-            enter = slideInHorizontally(tween(240)) { it } + fadeIn(tween(240)),
-            exit = slideOutHorizontally(tween(200)) { it } + fadeOut(tween(200)),
+            enter = EnterTransition.None, exit = ExitTransition.None,
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
             Column(
@@ -677,6 +864,8 @@ private fun FullscreenDrawers(
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp))
                     .background(LiveDark.Panel)
+                    .focusGroup().focusProperties { exit = { FocusRequester.Cancel } }
+                    .focusProperties { canFocus = false }
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                     .padding(end = side, top = 14.dp)
                     .verticalScroll(rememberScrollState()),
@@ -696,11 +885,54 @@ private fun RowScope.DrawerTab(label: String, selected: Boolean, onClick: () -> 
         fontSize = 14.sp,
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         modifier = Modifier
+            .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 1.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) DarkPalette.accent.copy(alpha = 0.18f) else Color.Transparent)
-            .clickable(onClick = onClick)
+            .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp),
     )
+}
+
+// ---------------------------------------------------------------- 切台横幅
+
+/** 切台反馈：频道号 + 台名（+当前节目），静态实心深色无动画，靠 LaunchedEffect 计时消失 */
+@Composable
+private fun ChannelBanner(state: LiveUiState, modifier: Modifier) {
+    val channel = state.channel ?: return
+    Column(
+        modifier
+            .padding(start = sideInset() + 20.dp, top = 20.dp)
+            .widthIn(max = 460.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF0D131A))
+            .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (channel.numberLabel.isNotEmpty()) {
+                Text(channel.numberLabel, color = Color.White.copy(alpha = 0.65f), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(
+                channel.name,
+                color = Color.White,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        state.currentProgram()?.let { program ->
+            Spacer(Modifier.height(3.dp))
+            Text(
+                "正在播 · ${program.title}",
+                color = Color.White.copy(alpha = 0.66f),
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 // ---------------------------------------------------------------- 手势
@@ -934,7 +1166,7 @@ private fun NoticePill(notice: String, fullscreen: Boolean, modifier: Modifier) 
         delay(3500)
         shown = ""
     }
-    AnimatedVisibility(visible = shown.isNotEmpty(), enter = fadeIn(), exit = fadeOut(), modifier = modifier) {
+    AnimatedVisibility(visible = shown.isNotEmpty(), enter = EnterTransition.None, exit = ExitTransition.None, modifier = modifier) {
         Text(
             shown,
             color = Color.White,
@@ -958,6 +1190,7 @@ private fun ChromeIcon(icon: ImageVector, desc: String, enabled: Boolean = true,
             .size(40.dp)
             .alpha(if (enabled) 1f else 0.35f)
             .clip(CircleShape)
+            .tvFocusHighlight(CircleShape, scaleAmount = 1f, outlineInset = 2.dp)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -974,6 +1207,7 @@ private fun TransportButton(icon: ImageVector, size: Dp, enabled: Boolean, onCli
             .clip(CircleShape)
             .background(Color.Black.copy(alpha = 0.32f))
             .border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+            .tvFocusHighlight(CircleShape, scaleAmount = 1f, outlineInset = 2.dp)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -989,6 +1223,7 @@ private fun RailButton(icon: ImageVector, desc: String, onClick: () -> Unit) {
             .clip(CircleShape)
             .background(Color.Black.copy(alpha = 0.32f))
             .border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+            .tvFocusHighlight(CircleShape, scaleAmount = 1f, outlineInset = 2.dp)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1001,6 +1236,7 @@ private fun ToolButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     Column(
         Modifier
             .clip(RoundedCornerShape(12.dp))
+            .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 9.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -261,12 +262,13 @@ private fun FloatingLogBall(
 ) {
     val shape = CircleShape
     // 正在记录时球体外围一圈缓慢呼吸的光晕，像录音/录屏指示灯，一眼就知道「现在在抓日志」
-    val pulse by rememberInfiniteTransition(label = "floatingLogPulse").animateFloat(
+    // 流畅版 TV：悬浮球不呼吸（开着日志时无限动画常驻掉帧），静态光晕
+    val pulse = if (isTvUi()) 0.55f else rememberInfiniteTransition(label = "floatingLogPulse").animateFloat(
         initialValue = 0.28f,
         targetValue = 0.85f,
         animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "floatingLogPulseAlpha",
-    )
+    ).value
     Box(
         modifier
             .size(size)
@@ -457,12 +459,12 @@ private fun FloatingLogPanelHeader(
     onOpenFullLog: () -> Unit,
     onClose: () -> Unit,
 ) {
-    val dotPulse by rememberInfiniteTransition(label = "floatingLogDot").animateFloat(
+    val dotPulse = if (isTvUi()) 1f else rememberInfiniteTransition(label = "floatingLogDot").animateFloat(
         initialValue = 0.4f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(1000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "floatingLogDotAlpha",
-    )
+    ).value
     Column(Modifier.fillMaxWidth().padding(top = 12.dp, start = 14.dp, end = 10.dp, bottom = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(

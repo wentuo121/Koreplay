@@ -22,11 +22,14 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,7 +76,24 @@ import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
 import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
 import coil3.compose.AsyncImage
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import com.github.tvbox.osc.mobile.ui.component.TvFocusMemory
 import dev.chrisbanes.haze.HazeState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.floor
 
@@ -284,7 +304,7 @@ fun SharedNavigationBar(
                     Box {
                         NavButton(item, if (isMore) menu.any { it.key == selectedKey } else item.key == selectedKey,
                             config.copy(horizontalLabels = false, expandSelected = false), palette, animate, duration,
-                            Modifier.fillMaxWidth().height(railHeight), sharedLens = config.indicator == NavIndicator.LENS,
+                            Modifier.fillMaxWidth().height(railHeight), sharedLens = config.indicator == NavIndicator.LENS, rail = true,
                             onClick = { if (isMore) overflowOpen = true else choose(item.key) },
                             onLongClick = onEdit)
                         if (isMore) NavigationOverflow(overflowOpen, menu, selectedKey, onDismiss = { overflowOpen = false },
@@ -292,7 +312,7 @@ fun SharedNavigationBar(
                     }
                 }
                 if (config.layout == NavLayout.SPLIT) NavButton(quickItem(config.quickAction), false, config.copy(labels = NavLabels.NEVER),
-                    palette, animate, duration, Modifier.fillMaxWidth().height(railHeight),
+                    palette, animate, duration, Modifier.fillMaxWidth().height(railHeight), rail = true,
                     onClick = { quick(config.quickAction) }, onLongClick = onEdit)
             }
             }
@@ -477,7 +497,9 @@ private fun navShape(config: NavigationConfig): RoundedCornerShape = when (confi
 
 @Composable
 private fun NavButton(item: NavigationItem, selected: Boolean, config: NavigationConfig, palette: NavPalette,
-    animate: Boolean, duration: Int, modifier: Modifier, sharedLens: Boolean = false, onClick: () -> Unit, onLongClick: () -> Unit) {
+    animate: Boolean, duration: Int, modifier: Modifier, sharedLens: Boolean = false, rail: Boolean = false, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val focusManager = LocalFocusManager.current
+    val navScope = rememberCoroutineScope()
     val iconColor by animateColorAsState(if (selected) palette.selected else palette.inactive,
         animationSpec = if (animate) tween(duration) else snap(), label = "navIconColor")
     val labelColor by animateColorAsState(if (selected) palette.selectedLabel else palette.label,
@@ -489,7 +511,17 @@ private fun NavButton(item: NavigationItem, selected: Boolean, config: Navigatio
     val innerShape = RoundedCornerShape(config.cornerDp.dp.coerceAtLeast(8.dp))
     val islandBorder = if (config.layout == NavLayout.ISLANDS && config.borderWidthDp > 0f)
         Modifier.border(config.borderWidthDp.dp, palette.border, innerShape) else Modifier
-    Box(modifier.clip(innerShape).then(islandBorder).semantics { this.selected = selected; contentDescription = item.label }
+    Box(modifier.tvFocusHighlight(innerShape)
+        .onPreviewKeyEvent { event ->
+            // TV：底部导航按上回内容区，侧栏按左右进内容区（焦点搜索常被悬浮栏挡住）
+            if (event.type != KeyEventType.KeyDown) false else when {
+                !rail && event.key == Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Up)
+                rail && !config.railOnRight && event.key == Key.DirectionRight -> focusManager.moveFocus(FocusDirection.Right)
+                rail && config.railOnRight && event.key == Key.DirectionLeft -> focusManager.moveFocus(FocusDirection.Left)
+                else -> false
+            }
+        }
+        .clip(innerShape).then(islandBorder).semantics { this.selected = selected; contentDescription = item.label }
         .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab,
             onClick = onClick, onLongClickLabel = "自定义导航栏", onLongClick = onLongClick), contentAlignment = Alignment.Center) {
         if (selected && !sharedLens && config.indicator != NavIndicator.NONE) {
@@ -620,4 +652,279 @@ private fun navigationIcons(key: String): Pair<ImageVector, ImageVector>? = when
     "favorite" -> Icons.Outlined.FavoriteBorder to Icons.Rounded.Favorite
     "play" -> Icons.Outlined.PlayCircleOutline to Icons.Rounded.PlayCircle
     else -> null
+}
+
+/**
+ * TV 顶部导航（方案C 蜂蜜骨架）：一行摆在内容上方，左 Feiplay 字标、中 tab 胶囊、右时钟。
+ * 现有 tab 一个不少（含扩展 tab），历史/收藏/搜索在 TV 上固定进导航行；
+ * 不可用的入口（无短剧站源、未启用的扩展）与经典底栏一致不直接显示。
+ * 焦点：左右在行内走（两端停住不外溢），下键进内容区，上键停住；
+ * 进程内首次出现时入口焦点落在当前 tab，之后返回页面靠 TvFocusMemory 恢复，不再抢。
+ */
+private object TvTopNavInitialFocus {
+    var claimed = false
+    /** 正聚焦时离开组合的导航按钮（进搜索/历史/收藏等），回来把焦点还给它 */
+    var pendingKey: String? = null
+}
+
+/** 从历史/收藏等二级页返回时，焦点落回对应导航项（历史回历史，不回首页/推荐） */
+fun requestTvNavFocus(key: String) {
+    TvTopNavInitialFocus.pendingKey = "tv-nav:$key"
+}
+
+/** 有待恢复的导航焦点（历史/收藏返回等）：内容页的返回落焦要让路给它 */
+fun hasPendingTvNavFocus(): Boolean = TvTopNavInitialFocus.pendingKey != null
+
+@Composable
+fun TvTopNavigationBar(
+    items: List<NavigationItem>,
+    selectedKey: String,
+    config: NavigationConfig,
+    onSelect: (String) -> Unit,
+    onQuickAction: (NavQuickAction) -> Unit = {},
+    onEdit: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val entries = remember(items, config.order, config.hidden, config.optionalItems, config.itemOverrides, context) {
+        val positions = config.order.withIndex().associate { it.value to it.index }
+        val forced = setOf("home", "settings", "history", "favorites")
+        val visible = items.distinctBy { it.key }
+            .filter { it.available && (it.key in forced || it.isVisibleIn(config)) }
+            .map { item ->
+                val renamed = if (item.key == "channel") item.copy(label = "直播") else item
+                renamed.withOverride(config.itemOverrides[item.key], items, context)
+            }
+        val search = NavigationItem("__search", "搜索", Icons.Rounded.Search, Icons.Rounded.Search,
+            action = NavQuickAction.SEARCH)
+        val all = visible + search
+        if (config.order.isNotEmpty()) {
+            // 用户排过序就听用户的；搜索没排过，落在收藏之后、设置之前
+            all.sortedBy { item ->
+                positions[item.key]?.toFloat() ?: when (item.key) {
+                    "__search" -> (positions["settings"] ?: config.order.size) - 0.5f
+                    else -> config.order.size + items.indexOfFirst { it.key == item.key }.toFloat()
+                }
+            }
+        } else {
+            // 蜂蜜式默认序：首页/直播/短剧/扩展（追剧等）/历史/收藏/搜索/设置
+            fun rank(key: String) = when (key) {
+                "home" -> 0; "channel" -> 1; "shortDrama" -> 2
+                "history" -> 4; "favorites" -> 5; "__search" -> 6; "settings" -> 7
+                else -> 3
+            }
+            all.sortedBy { rank(it.key) }
+        }
+    }
+    val requesters = remember(entries.map { it.key }) { entries.map { FocusRequester() } }
+    LaunchedEffect(entries.map { it.key }, selectedKey) {
+        if (TvTopNavInitialFocus.claimed) return@LaunchedEffect
+        val index = entries.indexOfFirst { it.key == selectedKey }
+        if (index < 0) return@LaunchedEffect
+        // 等首帧布局完再落焦点；没落上才补，不和用户抢
+        repeat(3) {
+            delay(if (it == 0) 150 else 350)
+            if (TvTopNavInitialFocus.claimed) return@LaunchedEffect
+            if (runCatching { requesters[index].requestFocus() }.getOrDefault(false)) {
+                TvTopNavInitialFocus.claimed = true
+                return@LaunchedEffect
+            }
+        }
+        TvTopNavInitialFocus.claimed = true
+    }
+    var clock by remember { mutableStateOf("") }
+    // 主壳保活后导航在详情等页下也常驻：不可见时时钟停转，不空转重组
+    val navVisible = com.github.tvbox.osc.mobile.ui.LocalPageVisible.current
+    LaunchedEffect(navVisible) {
+        if (!navVisible) return@LaunchedEffect
+        while (true) {
+            clock = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            delay(10_000)
+        }
+    }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .background(scheme.surface)
+            .windowInsetsPadding(WindowInsets.statusBars),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Feiplay", color = scheme.primary, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Spacer(Modifier.width(28.dp))
+            LazyRow(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                itemsIndexed(entries, key = { _, item -> item.key }) { index, item ->
+                    TvTopNavButton(
+                        item = item,
+                        selected = item.key == selectedKey,
+                        isFirst = index == 0,
+                        isLast = index == entries.lastIndex,
+                        requester = requesters[index],
+                        onClick = {
+                            val action = item.action
+                            if (action != null) onQuickAction(action) else onSelect(item.key)
+                        },
+                        onLongClick = onEdit,
+                    )
+                }
+            }
+            if (clock.isNotEmpty()) {
+                Spacer(Modifier.width(16.dp))
+                Text(clock, color = scheme.onSurfaceVariant, fontSize = 16.sp, maxLines = 1)
+            }
+        }
+        // 与分类行之间一道发丝线，月光磨砂的层界
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(0.5.dp)
+                .background(scheme.outlineVariant),
+        )
+    }
+}
+
+@Composable
+private fun TvTopNavButton(
+    item: NavigationItem,
+    selected: Boolean,
+    isFirst: Boolean,
+    isLast: Boolean,
+    requester: FocusRequester,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
+    val navScope = rememberCoroutineScope()
+    var focused by remember { mutableStateOf(false) }
+    var focusLostAt by remember { mutableStateOf(0L) }
+    // 稳定 key：页面返回重组后还能认出是同一个按钮，焦点还得回来
+    val memoryKey = "tv-nav:" + item.key
+    DisposableEffect(memoryKey) {
+        TvFocusMemory.register(memoryKey, requester)
+        onDispose {
+            // 进搜索/历史时焦点先被新页面拿走、本按钮才销毁：失焦 1 秒内销毁也算
+            if (focused || (focusLostAt > 0L && System.currentTimeMillis() - focusLostAt < 1_000)) {
+                TvTopNavInitialFocus.pendingKey = memoryKey
+            }
+            TvFocusMemory.disposed(memoryKey)
+        }
+    }
+    // 保活后按钮不销毁：待恢复焦点要在主壳重新可见时再执行，不能只靠重组
+    val btnVisible = com.github.tvbox.osc.mobile.ui.LocalPageVisible.current
+    LaunchedEffect(memoryKey, btnVisible) {
+        if (!btnVisible) return@LaunchedEffect
+        if (TvTopNavInitialFocus.pendingKey != memoryKey) return@LaunchedEffect
+        repeat(3) {
+            delay(if (it == 0) 250 else 350)
+            if (TvTopNavInitialFocus.pendingKey != memoryKey) return@LaunchedEffect
+            if (runCatching { requester.requestFocus() }.getOrDefault(false)) {
+                TvTopNavInitialFocus.pendingKey = null
+                return@LaunchedEffect
+            }
+        }
+        if (TvTopNavInitialFocus.pendingKey == memoryKey) TvTopNavInitialFocus.pendingKey = null
+    }
+    // 流畅版：胶囊不缩放，不挂常驻 graphicsLayer
+    val shape = RoundedCornerShape(50)
+    // 四态拆分：聚焦才实心白胶囊深字（唯一焦点态）；选中未聚焦只淡白底+粗字无边；
+    // 焦点不在导航时导航零描边零实心，不与内容区焦点构成双焦点。
+    val background = when {
+        focused -> Color.White
+        // 选中未聚焦不画胶囊（只字色+粗字），避免与焦点白胶囊构成双光标
+        else -> Color.Transparent
+    }
+    val foreground = when {
+        focused -> Color(0xFF141433)
+        selected -> scheme.primary
+        else -> scheme.onSurface.copy(alpha = 0.88f)
+    }
+    Box(
+        Modifier
+            .focusRequester(requester)
+            .onFocusChanged {
+                if (it.isFocused) {
+                    focused = true
+                    focusLostAt = 0L
+                    TvFocusMemory.focused(memoryKey)
+                    if (TvTopNavInitialFocus.pendingKey != memoryKey) {
+                        TvTopNavInitialFocus.pendingKey = null
+                    }
+                } else {
+                    if (focused) focusLostAt = System.currentTimeMillis()
+                    focused = false
+                }
+            }
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) false else when (event.key) {
+                    // 上键停在导航行；左右两端停住，不斜跳进下面的分类行/海报墙
+                    Key.DirectionUp -> true
+                    Key.DirectionLeft -> isFirst
+                    Key.DirectionRight -> isLast
+                    // 下键直达内容区（分类行/海报墙）；下面没可聚焦项时停在原地
+                    Key.DirectionDown -> {
+                        focusManager.moveFocus(FocusDirection.Down)
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .clip(shape)
+            .background(background)
+            // 聚焦已是实心白胶囊，不再叠描边（单层）
+            .semantics { this.selected = selected; contentDescription = item.label }
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Tab,
+                onClick = {
+                    onClick()
+                    // 点导航进页：焦点落该页内容首项，不停在导航（左右浏览导航不切页，确认才切）
+                    navScope.launch {
+                        repeat(3) {
+                            delay(if (it == 0) 320 else 350)
+                            // 页面自己的返回落焦（原海报/当前频道/设置左栏）已接走焦点时，
+                            // 这记延迟 Down 不能再把焦点往下挪一行
+                            if (!focused) return@launch
+                            if (focusManager.moveFocus(FocusDirection.Down)) return@launch
+                        }
+                    }
+                },
+                onLongClickLabel = "自定义导航栏",
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val model = item.imageModel
+            if (model != null) {
+                AsyncImage(
+                    model = model, contentDescription = null, contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(18.dp),
+                )
+            } else {
+                Icon(
+                    if (selected) item.activeIcon else item.icon,
+                    contentDescription = null,
+                    tint = foreground,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.width(5.dp))
+            Text(
+                item.label,
+                color = foreground,
+                fontSize = 15.5.sp,
+                fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
