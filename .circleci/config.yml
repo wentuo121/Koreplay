@@ -1,0 +1,51 @@
+version: 2.1
+jobs:
+  emulator-tv:
+    machine:
+      image: android:current
+    resource_class: large.gen2
+    environment:
+      GRADLE_OPTS: -Xmx4g
+    steps:
+      - checkout
+      - run:
+          name: Select Java 21 and Python
+          command: |
+            sudo update-alternatives --set java $(ls /usr/lib/jvm/java-21-openjdk-amd64/bin/java 2>/dev/null || ls /usr/lib/jvm/*/bin/java | head -1) || true
+            java -version; python3 --version; echo $ANDROID_HOME; ls $ANDROID_HOME
+      - run:
+          name: Install SDK and TV system image
+          command: |
+            yes | sdkmanager --licenses >/dev/null || true
+            sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'ndk;29.0.14206865' 'cmake;3.22.1' 'system-images;android-34;android-tv;x86_64' 'emulator' 'platform-tools'
+            echo no | avdmanager create avd -n feiplay_tv -k 'system-images;android-34;android-tv;x86_64' -d tv_1080p --force
+      - run:
+          name: Build x86_64 test APK
+          command: bash gradlew :app-mobile:assembleUniversalDebug -I tools/android-emulator.init.gradle -PpythonExe=$(which python3) --console=plain
+          no_output_timeout: 40m
+      - run:
+          name: Launch TV emulator
+          command: emulator -avd feiplay_tv -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          background: true
+      - run:
+          name: Wait boot, Chinese locale, record video and screenshots
+          command: |
+            adb wait-for-device
+            for i in $(seq 1 60); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 5; done
+            adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0; adb shell settings put global animator_duration_scale 0
+            adb shell setprop persist.sys.locale zh-CN; adb shell setprop persist.sys.language zh; adb shell setprop persist.sys.country CN
+            bash tools/ci-emulator-smoke.sh
+          no_output_timeout: 20m
+      - store_artifacts:
+          path: ci-screenshots
+      - store_artifacts:
+          path: ci-logcat.txt
+      - store_artifacts:
+          path: feiplay-emulator.mp4
+workflows:
+  emulator:
+    jobs:
+      - emulator-tv:
+          filters:
+            branches:
+              only: feiplay-fluent
