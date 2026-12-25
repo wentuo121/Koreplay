@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -86,6 +87,9 @@ internal fun ModernEpisodePanel(
     val page = paging.page
     val pageCount = paging.pageCount
     val pageItems = paging.items
+    // 工具钮/胶囊/集格走 modernClick 已含 tvFocusHighlight；这里只补打开时落当前集
+    val initialFocus = rememberEpisodeInitialFocus(episodes.isNotEmpty())
+    val initialTarget = if (episodeIndex in episodes.indices) episodeIndex else pageItems.firstOrNull()
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().testTag("playerEpisodePanel")) {
@@ -164,17 +168,22 @@ internal fun ModernEpisodePanel(
                     }
                     val meta = episodeMeta.getOrNull(original)
                     if (displayMode == EpisodeDisplayMode.TMDB && meta != null) {
-                        ModernEpisodeCard(
-                            title = displayMode.episodeLabel(episode, original, meta),
-                            description = meta.overview.orEmpty(), still = TmdbApi.getImageUrl(meta.stillPath, "w300"),
-                            selected = current, playing = { true }, onClick = pick,
-                        )
+                        EpisodeInitialFocusBox(original == initialTarget, initialFocus) {
+                            ModernEpisodeCard(
+                                title = displayMode.episodeLabel(episode, original, meta),
+                                description = meta.overview.orEmpty(), still = TmdbApi.getImageUrl(meta.stillPath, "w300"),
+                                selected = current, playing = { true }, onClick = pick,
+                            )
+                        }
                     } else if (automaticCards) {
-                        ModernRichEpisodeCell(episode, episode.name.ifBlank { "第${original + 1}集" }, meta, current, { true }, pick)
+                        EpisodeInitialFocusBox(original == initialTarget, initialFocus) {
+                            ModernRichEpisodeCell(episode, episode.name.ifBlank { "第${original + 1}集" }, meta, current, { true }, pick)
+                        }
                     } else {
                         Row(
                             Modifier
                                 .height(40.dp)
+                                .then(if (original == initialTarget) Modifier.focusRequester(initialFocus) else Modifier)
                                 .modernClick(
                                     pressed = 0.94f,
                                     onLongClick = {

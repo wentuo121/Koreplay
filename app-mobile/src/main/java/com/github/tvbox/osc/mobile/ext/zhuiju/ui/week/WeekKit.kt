@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ext.zhuiju.ui.week
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -71,6 +72,7 @@ import com.github.tvbox.osc.mobile.ext.zhuiju.data.zhuijuWeekdayLabel
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.ZhuijuPicture
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.ZhuijuPlatformBadge
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.zhuijuClickable
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.zhuijuOpenUrl
 import com.github.tvbox.osc.mobile.ext.zhuiju.ui.zhuijuTraktUrl
 import com.github.tvbox.osc.mobile.ui.settings.settingsAccent
@@ -79,6 +81,11 @@ import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperCardBorder
 import java.time.LocalDate
 import java.time.YearMonth
+import com.github.tvbox.osc.mobile.ui.component.tvImageFocusRing
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 
 /**
  * 周历配色：全部取自当前主题，和设置页、资源库同一套卡片语言。
@@ -124,8 +131,10 @@ internal fun tabular(): TextStyle = LocalTextStyle.current.copy(fontFeatureSetti
 
 internal val CardShape = RoundedCornerShape(20.dp)
 
+// 无灰色衬底/无整卡边框：追剧卡透明，白框只圈海报图（c 仅为兼容旧调用）
+@Suppress("UNUSED_PARAMETER")
 internal fun Modifier.weekCard(c: WeekColors, shape: RoundedCornerShape = CardShape): Modifier =
-    this.clip(shape).background(c.card).then(if (c.border != Color.Transparent) Modifier.border(1.dp, c.border, shape) else Modifier)
+    this.clip(shape)
 
 // ---------------------------------------------------------------- 顶栏
 
@@ -215,7 +224,7 @@ internal fun MonthCalendar(
         modifier
             .fillMaxWidth()
             .weekCard(c, RoundedCornerShape(24.dp))
-            .animateContentSize()
+            .then(if (isTvUi()) Modifier else Modifier.animateContentSize()) // 流畅版 TV 月历展开不做尺寸动画
             .padding(start = 12.dp, end = 12.dp, top = if (compact) 10.dp else 14.dp, bottom = if (onToggle != null) 0.dp else if (compact) 10.dp else 14.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = if (compact) 4.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -418,14 +427,16 @@ internal fun ShowDayCard(c: WeekColors, day: ZhuijuShowDay, actions: WeekActions
     val follow = day.follow
     val progress = follow.progress
     val single = progress.seasonCount <= 1
+    var focused by remember { mutableStateOf(false) }
     Row(
         modifier
             .fillMaxWidth()
             .weekCard(c)
-            .zhuijuClickable(onClick = { actions.onResume(follow) }, onLongClick = { actions.onMenu(follow, day.entries.firstOrNull()) })
+            .onFocusChanged { focused = it.hasFocus }
+            .zhuijuClickable(onClick = { actions.onResume(follow) }, onLongClick = { actions.onMenu(follow, day.entries.firstOrNull()) }, highlight = false)
             .padding(12.dp),
     ) {
-        ZhuijuPicture(follow.poster, Modifier.width(76.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)))
+        ZhuijuPicture(follow.poster, Modifier.width(76.dp).aspectRatio(2f / 3f).tvImageFocusRing(RoundedCornerShape(12.dp), focused).clip(RoundedCornerShape(12.dp)))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f).padding(top = 2.dp)) {
             // 剧名独占一行，最多两行，不和任何角标抢宽度
@@ -558,15 +569,17 @@ internal fun UpNextCard(c: WeekColors, follow: ZhuijuFollow, actions: WeekAction
         air != null -> "下一集 $nextLabel · ${zhuijuAirPhrase(air)}"
         else -> "下一集 $nextLabel"
     }
+    var focused by remember { mutableStateOf(false) }
     Row(
         modifier
             .fillMaxWidth()
             .weekCard(c)
-            .zhuijuClickable(onClick = { actions.onResume(follow) }, onLongClick = { actions.onMenu(follow, null) })
+            .onFocusChanged { focused = it.hasFocus }
+            .zhuijuClickable(onClick = { actions.onResume(follow) }, onLongClick = { actions.onMenu(follow, null) }, highlight = false)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ZhuijuPicture(follow.poster, Modifier.width(56.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)))
+        ZhuijuPicture(follow.poster, Modifier.width(56.dp).aspectRatio(2f / 3f).tvImageFocusRing(RoundedCornerShape(10.dp), focused).clip(RoundedCornerShape(10.dp)))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(follow.title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -604,15 +617,17 @@ internal fun FollowRow(c: WeekColors, follow: ZhuijuFollow, nextAir: ZhuijuAirEn
         progress.isCaughtUp -> "已追平 · 暂无排期"
         else -> "暂无排期"
     }.let { text -> follow.platforms.firstOrNull()?.let { "${it.name} · $text" } ?: text }
+    var focused by remember { mutableStateOf(false) }
     Row(
         modifier
             .fillMaxWidth()
             .weekCard(c)
-            .zhuijuClickable(onClick = { actions.onResume(follow) }, onLongClick = { actions.onMenu(follow, null) })
+            .onFocusChanged { focused = it.hasFocus }
+            .zhuijuClickable(onClick = { actions.onResume(follow) }, onLongClick = { actions.onMenu(follow, null) }, highlight = false)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ZhuijuPicture(follow.poster, Modifier.width(46.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(9.dp)))
+        ZhuijuPicture(follow.poster, Modifier.width(46.dp).aspectRatio(2f / 3f).tvImageFocusRing(RoundedCornerShape(9.dp), focused).clip(RoundedCornerShape(9.dp)))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(follow.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)

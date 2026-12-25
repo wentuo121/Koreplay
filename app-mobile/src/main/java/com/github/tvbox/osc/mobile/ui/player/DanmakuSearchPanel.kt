@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -67,6 +68,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -81,6 +84,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.api.DanmakuApi
 import com.orhanobut.hawk.Hawk
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.settings.LogvarSources
 import com.github.tvbox.osc.mobile.ui.settings.LogvarSourceManageDialog
@@ -396,6 +401,9 @@ internal fun DanmakuSearchSheet(
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
     val keyboard = LocalSoftwareKeyboardController.current
+    // 详情态返回列表时焦点落回搜索钮（禁用时落关键词框），不整面板无焦点
+    val searchButtonRequester = remember { FocusRequester() }
+    val keywordRequester = remember { FocusRequester() }
 
     // 初次组合先绑定当前剧：下面各 remember 初始化必须读到绑定后的记忆态
     remember(showKey) { DanmakuSearchMemory.bind(showKey, session.title.substringBefore(" · ").trim()) }
@@ -648,6 +656,16 @@ internal fun DanmakuSearchSheet(
 
     val results = if (selectedSource.isBlank()) allResults else allResults.filter { it.source == selectedSource }
     val selectingEpisode = !apiTab && if (shellTab) shellSelected != null else selectedItem != null
+    var wasSelectingEpisode by remember { mutableStateOf(false) }
+    LaunchedEffect(selectingEpisode) {
+        if (wasSelectingEpisode && !selectingEpisode) {
+            delay(140)
+            if (!runCatching { searchButtonRequester.requestFocus() }.getOrDefault(false)) {
+                runCatching { keywordRequester.requestFocus() }
+            }
+        }
+        wasSelectingEpisode = selectingEpisode
+    }
 
     Column(Modifier.fillMaxSize()) {
         // Once a show is selected, give its episode list the panel height. The detail's
@@ -664,8 +682,10 @@ internal fun DanmakuSearchSheet(
                 Modifier
                     .weight(1f)
                     .height(34.dp)
+                    .panelInitialFocus()
+                    .tvHasFocusRing(RoundedCornerShape(6.dp))
                     .clip(RoundedCornerShape(6.dp))
-                    .background(scheme.surfaceContainerHighest.copy(alpha = 0.55f))
+                    .background(Color.White.copy(alpha = 0.13f))
                     .border(1.dp, scheme.outlineVariant.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -686,17 +706,25 @@ internal fun DanmakuSearchSheet(
                         color = scheme.onSurface,
                     ),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(scheme.primary),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).focusRequester(keywordRequester),
                 )
                 if (keyword.isNotEmpty()) {
-                    Icon(
-                        Icons.Rounded.Clear,
-                        contentDescription = "清空",
-                        tint = scheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(18.dp)
+                    Box(
+                        Modifier
+                            .size(24.dp)
+                            .panelInitialFocus()
+                            .tvFocusHighlight(CircleShape, scaleAmount = 1f, outlineInset = 1.dp)
+                            .clip(CircleShape)
                             .clickable { keyword = "" },
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Clear,
+                            contentDescription = "清空",
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
             Spacer(Modifier.width(6.dp))
@@ -704,7 +732,12 @@ internal fun DanmakuSearchSheet(
                 onClick = { performSearch() },
                 enabled = keyword.isNotBlank() && !searching,
                 contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier.height(32.dp),
+                // 打开面板初始落搜索钮（旧版无候选，焦点留在坞上方向键在面板后乱走）；
+                // 关键词为空时按钮禁用不可聚焦，初始候选退到关键词框/页签
+                modifier = Modifier.height(32.dp)
+                    .focusRequester(searchButtonRequester)
+                    .panelInitialFocus(keyword.isNotBlank())
+                    .tvHasFocusRing(RoundedCornerShape(999.dp)),
             ) {
                 if (searching) {
                     CircularProgressIndicator(
@@ -757,6 +790,8 @@ internal fun DanmakuSearchSheet(
                     val selected = source == shellSource
                     Box(
                         Modifier
+                            .panelInitialFocus(selected)
+                            .tvFocusHighlight(RoundedCornerShape(16.dp), scaleAmount = 1f, outlineInset = 2.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(if (selected) scheme.primary.copy(alpha = 0.2f) else scheme.surfaceContainerHighest)
                             .border(1.dp, if (selected) scheme.primary else Color.Transparent, RoundedCornerShape(16.dp))
@@ -791,6 +826,7 @@ internal fun DanmakuSearchSheet(
                 TextButton(
                     onClick = { manageOpen = true },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.panelInitialFocus().tvHasFocusRing(RoundedCornerShape(999.dp)),
                 ) {
                     Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -806,6 +842,8 @@ internal fun DanmakuSearchSheet(
                     val selected = api.id in selectedApiIds
                     Row(
                         Modifier
+                            .panelInitialFocus()
+                            .tvFocusHighlight(RoundedCornerShape(16.dp), scaleAmount = 1f, outlineInset = 2.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(if (selected) scheme.primary.copy(alpha = 0.2f) else scheme.surfaceContainerHighest)
                             .border(
@@ -858,6 +896,8 @@ internal fun DanmakuSearchSheet(
                     val selected = source == selectedSource
                     Box(
                         Modifier
+                            .panelInitialFocus(selected)
+                            .tvFocusHighlight(RoundedCornerShape(16.dp), scaleAmount = 1f, outlineInset = 2.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(if (selected) scheme.primary.copy(alpha = 0.2f) else scheme.surfaceContainerHighest)
                             .border(1.dp, if (selected) scheme.primary else Color.Transparent, RoundedCornerShape(16.dp))
@@ -1146,7 +1186,7 @@ private fun InterfaceSourceWebView(url: String, keyword: String) {
             ) {
                 Text("WebView 初始化失败，弹幕接口页不可用", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(12.dp))
-                TextButton(onClick = { loadError.value = null }) { Text("关闭") }
+                TextButton(onClick = { loadError.value = null }, modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp))) { Text("关闭") }
             }
             return@Box
         }
@@ -1174,11 +1214,14 @@ private fun InterfaceSourceWebView(url: String, keyword: String) {
             ) {
                 Text(message, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(12.dp))
-                TextButton(onClick = {
-                    loadError.value = null
-                    loading.value = true
-                    webView.reload()
-                }) { Text("重试") }
+                TextButton(
+                    onClick = {
+                        loadError.value = null
+                        loading.value = true
+                        webView.reload()
+                    },
+                    modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)),
+                ) { Text("重试") }
             }
         }
     }
@@ -1257,6 +1300,8 @@ private fun ShellTabChip(label: String, selected: Boolean, onClick: () -> Unit) 
     val scheme = MaterialTheme.colorScheme
     Box(
         Modifier
+            .panelInitialFocus(selected)
+            .tvFocusHighlight(RoundedCornerShape(16.dp), scaleAmount = 1f, outlineInset = 2.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) scheme.primary.copy(alpha = 0.2f) else scheme.surfaceContainerHighest)
             .border(1.dp, if (selected) scheme.primary else Color.Transparent, RoundedCornerShape(16.dp))
@@ -1280,6 +1325,8 @@ private fun ShellResultRow(item: ShellDanmakuItem, onClick: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .height(98.dp)
+            .panelInitialFocus()
+            .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 3.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1332,6 +1379,8 @@ private fun DanmakuResultRow(item: DanmakuSearchItem, onClick: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .height(98.dp)
+            .panelInitialFocus()
+            .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 3.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1409,6 +1458,21 @@ private fun DanmakuSearchDetail(
     onPickEpisode: (DanmakuSearchEpisode) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    // 进详情落选中集（无选中落本页第一集），集数未到先落返回钮；
+    // 旧版点结果后原行销毁、焦点无落点，方向键全死。翻页不抢焦，留在分页钮可连翻。
+    val detailBackRequester = remember { FocusRequester() }
+    val detailEpisodeRequester = remember { FocusRequester() }
+    LaunchedEffect(item.listKey, episodes) {
+        delay(140)
+        val targetReady = !episodes.isNullOrEmpty()
+        val ok = runCatching {
+            if (targetReady) detailEpisodeRequester.requestFocus() else detailBackRequester.requestFocus()
+        }.getOrDefault(false)
+        if (!ok && targetReady) {
+            delay(220)
+            runCatching { detailEpisodeRequester.requestFocus() }
+        }
+    }
     Row(Modifier.fillMaxSize()) {
         // 左侧：搜索结果窄列表
         Column(
@@ -1424,7 +1488,13 @@ private fun DanmakuSearchDetail(
                     .padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(24.dp)) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.size(28.dp)
+                        .focusRequester(detailBackRequester)
+                        .panelInitialFocus()
+                        .tvHasFocusRing(CircleShape),
+                ) {
                     Icon(
                         Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "返回",
@@ -1439,6 +1509,8 @@ private fun DanmakuSearchDetail(
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .panelInitialFocus()
+                            .tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 2.dp)
                             .background(if (selected) scheme.primary.copy(alpha = 0.12f) else Color.Transparent)
                             .clickable { onPickResult(result) },
                         verticalAlignment = Alignment.CenterVertically,
@@ -1473,7 +1545,10 @@ private fun DanmakuSearchDetail(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onToggleTitleFormat, modifier = Modifier.size(28.dp)) {
+                IconButton(
+                    onClick = onToggleTitleFormat,
+                    modifier = Modifier.size(28.dp).panelInitialFocus().tvHasFocusRing(CircleShape),
+                ) {
                     Icon(
                         imageVector = if (useSimpleTitle) Icons.Rounded.TextFields else Icons.Rounded.Numbers,
                         contentDescription = if (useSimpleTitle) "切换完整标题" else "切换简洁标题",
@@ -1512,6 +1587,7 @@ private fun DanmakuSearchDetail(
                                     currentItemKey = item.listKey,
                                     useSimpleTitle = useSimpleTitle,
                                     onPick = onPickEpisode,
+                                    targetRequester = detailEpisodeRequester,
                                 )
                             }
                             if (pageCount > 1) {
@@ -1524,7 +1600,11 @@ private fun DanmakuSearchDetail(
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    IconButton(onClick = { if (page > 0) onPageChange(page - 1) }, enabled = page > 0) {
+                                    IconButton(
+                                        onClick = { if (page > 0) onPageChange(page - 1) },
+                                        enabled = page > 0,
+                                        modifier = Modifier.panelInitialFocus().tvHasFocusRing(CircleShape),
+                                    ) {
                                         Icon(Icons.Rounded.ChevronLeft, contentDescription = "上一页", modifier = Modifier.size(24.dp))
                                     }
                                     Text(
@@ -1535,6 +1615,7 @@ private fun DanmakuSearchDetail(
                                     IconButton(
                                         onClick = { if (page < pageCount - 1) onPageChange(page + 1) },
                                         enabled = page < pageCount - 1,
+                                        modifier = Modifier.panelInitialFocus().tvHasFocusRing(CircleShape),
                                     ) {
                                         Icon(Icons.Rounded.ChevronRight, contentDescription = "下一页", modifier = Modifier.size(24.dp))
                                     }
@@ -1557,8 +1638,13 @@ private fun EpisodeButtonFlow(
     currentItemKey: String?,
     useSimpleTitle: Boolean,
     onPick: (DanmakuSearchEpisode) -> Unit,
+    targetRequester: FocusRequester? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val anySelected = episodes.any { ep ->
+        selectedEpisodeKey != null && currentItemKey != null &&
+            selectedEpisodeKey == "$currentItemKey#${ep.episodeId}"
+    }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         val actualWidth = maxWidth - 12.dp
         val buttonsPerRow = ((actualWidth.value + 5f) / (60f + 5f)).toInt().coerceIn(2, 6)
@@ -1567,20 +1653,29 @@ private fun EpisodeButtonFlow(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            episodes.forEach { episode ->
+            episodes.forEachIndexed { episodeIndex, episode ->
                 val isLongTitle = episode.title.length > 10
                 val display = if (useSimpleTitle && episode.number.isNotBlank()) episode.number else episode.title
                 // 记忆态高亮：当前剧 + 当前集
                 val isSelected = selectedEpisodeKey != null &&
                     currentItemKey != null &&
                     selectedEpisodeKey == "$currentItemKey#${episode.episodeId}"
+                // 初始/进详情目标：选中集优先，无选中落第一集
+                val isFocusTarget = isSelected || (!anySelected && episodeIndex == 0)
                 Box(
                     Modifier
                         .then(if (isLongTitle) Modifier.fillMaxWidth() else Modifier.width(buttonWidth))
+                        .then(
+                            if (isFocusTarget && targetRequester != null) {
+                                Modifier.focusRequester(targetRequester)
+                            } else Modifier,
+                        )
+                        .panelInitialFocus(isFocusTarget)
+                        .tvFocusHighlight(RoundedCornerShape(6.dp), scaleAmount = 1f, outlineInset = 2.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(
                             if (isSelected) scheme.primary.copy(alpha = 0.15f)
-                            else scheme.surfaceContainerHighest.copy(alpha = 0.6f),
+                            else Color.White.copy(alpha = 0.13f),
                         )
                         .border(
                             width = if (isSelected) 1.5.dp else 0.5.dp,

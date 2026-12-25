@@ -179,12 +179,22 @@ object TmdbStore {
 
     private val gson = Gson()
 
+    // 匹配记录可能很大，每次进 TMDB 配置/详情都重新解析整表会卡主线程；内存缓存，写入时失效
+    @Volatile private var savedMatchesCache: Map<String, SavedMatch>? = null
+
     private fun savedMatches(): MutableMap<String, SavedMatch> {
+        savedMatchesCache?.let { return it.toMutableMap() }
         val raw = Hawk.get<String>(KEY_SAVED_MATCHES) ?: return mutableMapOf()
-        return runCatching {
+        val parsed = runCatching {
             gson.fromJson<Map<String, SavedMatch>>(raw, object : TypeToken<Map<String, SavedMatch>>() {}.type)
-                .toMutableMap()
-        }.getOrDefault(mutableMapOf())
+        }.getOrDefault(emptyMap())
+        savedMatchesCache = parsed
+        return parsed.toMutableMap()
+    }
+
+    private fun putSavedMatches(map: Map<String, SavedMatch>) {
+        savedMatchesCache = map.toMap()
+        Hawk.put(KEY_SAVED_MATCHES, gson.toJson(map))
     }
 
     fun savedMatchKey(sourceKey: String?, vodId: String) = "${sourceKey ?: "default"}:$vodId"
@@ -204,18 +214,18 @@ object TmdbStore {
             posterPath = match.posterPath?.takeIf { it.isNotBlank() } ?: previous.posterPath,
             logoPath = match.logoPath?.takeIf { it.isNotBlank() } ?: previous.logoPath,
         )
-        Hawk.put(KEY_SAVED_MATCHES, gson.toJson(map))
+        putSavedMatches(map)
     }
 
     @Synchronized
     fun deleteSavedMatch(sourceKey: String?, vodId: String) {
         val map = savedMatches()
         map.remove(savedMatchKey(sourceKey, vodId))
-        Hawk.put(KEY_SAVED_MATCHES, gson.toJson(map))
+        putSavedMatches(map)
     }
 
     @Synchronized
-    fun clearSavedMatches() = Hawk.put(KEY_SAVED_MATCHES, "{}")
+    fun clearSavedMatches() = putSavedMatches(emptyMap())
 
     // ---------- 站源匹配开关（默认启用） ----------
 

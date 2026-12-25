@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -247,7 +248,7 @@ private fun ReviewBody(
                 Spacer(Modifier.height(12.dp))
                 Box(
                     Modifier
-                        .background(scheme.surfaceContainerHighest.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                        .background(Color.White.copy(alpha = 0.13f), RoundedCornerShape(6.dp))
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text("这篇剧评可能有剧透", fontSize = 11.5.sp, color = scheme.onSurfaceVariant)

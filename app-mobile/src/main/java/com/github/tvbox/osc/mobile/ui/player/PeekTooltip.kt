@@ -147,6 +147,8 @@ internal fun PeekTooltipOverlay() {
     val text = PeekTooltipState.text
     val anchor = PeekTooltipState.anchor
     var origin by remember { mutableStateOf(Offset.Zero) }
+    val tvFrosted = panelTvFocusEnabled()
+    val frosted = rememberTvFrostedPalette()
     Layout(
         modifier = Modifier
             .fillMaxSize()
@@ -157,12 +159,14 @@ internal fun PeekTooltipOverlay() {
         content = {
             if (visible) Text(
                 text = text,
-                color = Color.White,
+                color = if (tvFrosted) frosted.label else Color.White,
                 fontSize = 12.sp,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xE614171B))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .then(
+                        if (tvFrosted) Modifier.tvFrostedGlass(RoundedCornerShape(999.dp), frosted)
+                        else Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xE614171B)),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
             )
         },
     ) { measurables, constraints ->

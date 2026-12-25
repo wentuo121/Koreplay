@@ -1,5 +1,9 @@
 package com.github.tvbox.osc.mobile.ui.home
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import com.github.tvbox.osc.mobile.ui.component.tvCenteredVerticalMove
+import com.github.tvbox.osc.mobile.ui.component.scrollItemCentered
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,11 +22,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -55,8 +61,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -67,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import com.github.tvbox.osc.mobile.data.LocalScriptSourceStore
 import com.github.tvbox.osc.mobile.data.SiteFilter
@@ -107,17 +118,32 @@ fun SitePickerDialog(
     val shown = remember(sites, tag, keyword) { SiteFilter.apply(sites, tag, keyword) }
     val canDrag = manageMode && keyword.isBlank() && tag.isEmpty()
     val firstSiteKey = sites.firstOrNull()?.key.orEmpty()
+    // 初始焦点先落当前站源行，落稳前顶部搜索框/按钮/TAG 不可聚焦：
+    // 否则 Dialog 打开时默认焦点先进搜索框（还可能拉起输入法把面板顶上去），
+    // 随后列表再抢焦，面板/列表上下跳一轮。落稳后顶部恢复可聚焦，上键照常去搜索。
+    var initialFocusSettled by remember { mutableStateOf(false) }
+    val headerFocus = Modifier.focusProperties { canFocus = initialFocusSettled }
 
     BaseThemeOverlay {
         val scheme = MaterialTheme.colorScheme
-        Dialog(onDismissRequest = onDismiss) {
+        // 不走平台默认宽：窗口尺寸固定，弹出首帧就是最终尺寸，背景海报不位移；
+        // 面板尺寸恢复上游原布局（横屏 560dp 排三列 / 竖屏 360dp，高 520dp 按屏高收）。
+        // 注意顺序：fillMaxWidth(0.94f) 直接跟 widthIn 时 fill 已把 min=max 钉死，
+        // widthIn 的上限失效——上游靠平台默认宽兜底才没露馅，去掉平台宽后
+        // 面板就撑成 94% 屏宽的大面板。中间加 wrapContentWidth 把约束松开，
+        // widthIn 上限才真正生效，最终宽 = min(560/360dp, 94% 屏宽)。
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
             Surface(
                 color = scheme.surface,
                 shape = RoundedCornerShape(16.dp),
-                // 横屏：高度按屏高收（手机横放 500dp 放不下），宽度放到 560dp 排三列
                 modifier = Modifier
                     .fillMaxWidth(0.94f)
+                    .wrapContentWidth(Alignment.CenterHorizontally)
                     .widthIn(max = if (com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape) 560.dp else 360.dp)
+                    .fillMaxWidth()
                     .height(minOf(520.dp, com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(0.82f, 0.86f))),
             ) {
                 Column(Modifier.padding(16.dp)) {
@@ -125,7 +151,7 @@ fun SitePickerDialog(
                         TextField(
                             value = keyword,
                             onValueChange = { keyword = it },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).then(headerFocus),
                             singleLine = true,
                             placeholder = {
                                 Text("搜索源...", fontSize = 14.sp, color = scheme.onSurfaceVariant)
@@ -152,6 +178,7 @@ fun SitePickerDialog(
                         if (!manageMode) {
                             Spacer(Modifier.width(8.dp))
                             IconButton(
+                                modifier = headerFocus,
                                 onClick = {
                                     gridMode = !gridMode
                                     Hawk.put(KEY_GRID_MODE, gridMode)
@@ -197,6 +224,7 @@ fun SitePickerDialog(
                                 }
                             } else {
                                 IconButton(
+                                    modifier = headerFocus,
                                     onClick = { manageMode = true },
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                                         containerColor = scheme.surfaceVariant,
@@ -224,6 +252,7 @@ fun SitePickerDialog(
                                 TagChip(
                                     text = "全部",
                                     selected = tag.isEmpty(),
+                                    canFocus = initialFocusSettled,
                                     onClick = {
                                         tag = ""
                                         Hawk.put(KEY_TAG, "")
@@ -234,6 +263,7 @@ fun SitePickerDialog(
                                 TagChip(
                                     text = if (item == "ds" || item == "cat" || item == "hipy") item else "[$item]",
                                     selected = tag == item,
+                                    canFocus = initialFocusSettled,
                                     onClick = {
                                         tag = item
                                         Hawk.put(KEY_TAG, item)
@@ -290,12 +320,16 @@ fun SitePickerDialog(
 
                     Spacer(Modifier.height(8.dp))
                     when {
-                        shown.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = if (keyword.isBlank()) "暂无站源" else "未找到匹配的站源",
-                                fontSize = 14.sp,
-                                color = scheme.onSurfaceVariant,
-                            )
+                        shown.isEmpty() -> {
+                            // 没有行可落焦，直接放开顶部焦点，免得搜索框永远聚焦不了
+                            LaunchedEffect(Unit) { initialFocusSettled = true }
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (keyword.isBlank()) "暂无站源" else "未找到匹配的站源",
+                                    fontSize = 14.sp,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
                         }
 
                         manageMode -> ManageableSiteList(
@@ -314,6 +348,8 @@ fun SitePickerDialog(
                             canManage = canManage,
                             onPick = onPick,
                             onLongPress = { actionSite = it },
+                            claimInitialFocus = !initialFocusSettled,
+                            onInitialFocusSettled = { initialFocusSettled = true },
                         )
 
                         else -> SiteList(
@@ -322,6 +358,8 @@ fun SitePickerDialog(
                             canManage = canManage,
                             onPick = onPick,
                             onLongPress = { actionSite = it },
+                            claimInitialFocus = !initialFocusSettled,
+                            onInitialFocusSettled = { initialFocusSettled = true },
                         )
                     }
                 }
@@ -437,8 +475,9 @@ private fun SiteQuickActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp)
             .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -456,21 +495,56 @@ private fun SiteList(
     canManage: Boolean,
     onPick: (String) -> Unit,
     onLongPress: (SiteItem) -> Unit,
+    claimInitialFocus: Boolean = true,
+    onInitialFocusSettled: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val listState = rememberLazyListState()
-    LaunchedEffect(activeKey) {
-        val index = sites.indexOfFirst { it.key == activeKey }
-        if (index > 0) listState.scrollToItem(index - 1)
+    // 初始滚动位直接落在当前站源上一行：首帧即终位，不再先画顶部再 scrollToItem 跳一下。
+    // 当前源被保存的 TAG 过滤掉时落第一行，免得焦点请求打空、顶部又被锁住。
+    val targetIndex = remember { sites.indexOfFirst { it.key == activeKey }.takeIf { it >= 0 } ?: 0 }
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = (targetIndex - 1).coerceAtLeast(0),
+    )
+    val rowRequesters = remember(sites.size) { List(sites.size) { androidx.compose.ui.focus.FocusRequester() } }
+    LaunchedEffect(Unit) {
+        if (!claimInitialFocus) return@LaunchedEffect
+        withFrameNanos { }
+        if (!runCatching { rowRequesters[targetIndex].requestFocus() }.getOrDefault(false)) {
+            kotlinx.coroutines.delay(80)
+            runCatching { rowRequesters[targetIndex].requestFocus() }
+        }
+        onInitialFocusSettled()
+    }
+    val listScope = rememberCoroutineScope()
+    var pendingIndex by remember { mutableStateOf(-1) }
+    fun moveList(from: Int, delta: Int): Boolean {
+        val base = if (pendingIndex >= 0) pendingIndex else from
+        val target = (base + delta).coerceIn(0, sites.lastIndex)
+        if (target == base) return true
+        pendingIndex = target
+        listScope.launch {
+            listState.scrollItemCentered(target)
+            if (pendingIndex != target) return@launch
+            if (!runCatching { rowRequesters[target].requestFocus() }.getOrDefault(false)) {
+                kotlinx.coroutines.delay(60)
+                // 期间用户已改向/上到顶部就别再抢焦回来，免得焦点上下跳
+                if (pendingIndex == target) runCatching { rowRequesters[target].requestFocus() }
+            }
+            if (pendingIndex == target) pendingIndex = -1
+        }
+        return true
     }
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-        items(sites, key = { it.key }) { site ->
+        itemsIndexed(sites, key = { _, it -> it.key }) { index, site ->
             val selected = site.key == activeKey
             Row(
                 Modifier
                     .fillMaxWidth()
                     .height(60.dp)
+                    .focusRequester(rowRequesters[index])
+                    .tvCenteredVerticalMove { delta -> moveList(index, delta) }
+                    .tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 2.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (selected) scheme.primaryContainer.copy(alpha = 0.5f) else Color.Transparent)
                     .combinedClickable(
@@ -538,28 +612,61 @@ private fun SiteGrid(
     canManage: Boolean,
     onPick: (String) -> Unit,
     onLongPress: (SiteItem) -> Unit,
+    claimInitialFocus: Boolean = true,
+    onInitialFocusSettled: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val gridState = rememberLazyGridState()
-    LaunchedEffect(activeKey) {
-        val index = sites.indexOfFirst { it.key == activeKey }
-        if (index > 1) gridState.scrollToItem(index - 1)
+    val targetIndex = remember { sites.indexOfFirst { it.key == activeKey }.takeIf { it >= 0 } ?: 0 }
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = (targetIndex - 1).coerceAtLeast(0),
+    )
+    val gridColumns = if (com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape) 3 else 2
+    val cellRequesters = remember(sites.size) { List(sites.size) { androidx.compose.ui.focus.FocusRequester() } }
+    LaunchedEffect(Unit) {
+        if (!claimInitialFocus) return@LaunchedEffect
+        withFrameNanos { }
+        if (!runCatching { cellRequesters[targetIndex].requestFocus() }.getOrDefault(false)) {
+            kotlinx.coroutines.delay(80)
+            runCatching { cellRequesters[targetIndex].requestFocus() }
+        }
+        onInitialFocusSettled()
+    }
+    val gridScope = rememberCoroutineScope()
+    var gridPendingIndex by remember { mutableStateOf(-1) }
+    fun moveGrid(from: Int, delta: Int): Boolean {
+        val base = if (gridPendingIndex >= 0) gridPendingIndex else from
+        val target = (base + delta * gridColumns).coerceIn(0, sites.lastIndex)
+        if (target == base) return true
+        gridPendingIndex = target
+        gridScope.launch {
+            gridState.scrollItemCentered(target)
+            if (gridPendingIndex != target) return@launch
+            if (!runCatching { cellRequesters[target].requestFocus() }.getOrDefault(false)) {
+                kotlinx.coroutines.delay(60)
+                if (gridPendingIndex == target) runCatching { cellRequesters[target].requestFocus() }
+            }
+            if (gridPendingIndex == target) gridPendingIndex = -1
+        }
+        return true
     }
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Fixed(if (com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().landscape) 3 else 2),
+        columns = GridCells.Fixed(gridColumns),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(0.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        gridItems(sites, key = { it.key }) { site ->
+        gridItemsIndexed(sites, key = { _, it -> it.key }) { index, site ->
             val selected = site.key == activeKey
             Row(
                 Modifier
                     .fillMaxWidth()
                     .height(60.dp)
+                    .focusRequester(cellRequesters[index])
+                    .tvCenteredVerticalMove { delta -> moveGrid(index, delta) }
+                    .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (selected) scheme.primaryContainer.copy(alpha = 0.7f) else scheme.surfaceVariant.copy(alpha = 0.3f))
                     .border(
@@ -621,18 +728,14 @@ private fun ManageableSiteList(
     onRequestDelete: (SiteItem) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val listState = rememberLazyListState()
+    val initialIndex = remember { (sites.indexOfFirst { it.key == activeKey } - 1).coerceAtLeast(0) }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
     val reorderState = rememberReorderableLazyListState(
         listState = listState,
         items = sites,
         keyOf = { it.key },
         onCommit = { reordered -> onReorder(reordered.map { it.key }) },
     )
-    LaunchedEffect(Unit) {
-        val index = sites.indexOfFirst { it.key == activeKey }
-        if (index > 0) listState.scrollToItem(index - 1)
-    }
-
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -652,7 +755,6 @@ private fun ManageableSiteList(
                             translationY = reorderState.dragOffsetY
                             scaleX = 1.02f
                             scaleY = 1.02f
-                            shadowElevation = 10f
                         }
                     }
                     .height(58.dp)
@@ -761,11 +863,12 @@ private fun ActiveSiteBadge() {
 }
 
 @Composable
-private fun TagChip(text: String, selected: Boolean, onClick: () -> Unit) {
+private fun TagChip(text: String, selected: Boolean, canFocus: Boolean = true, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Box(
         Modifier
             .height(36.dp)
+            .focusProperties { this.canFocus = canFocus }
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) scheme.primaryContainer else scheme.surfaceVariant.copy(alpha = 0.5f))
             .then(

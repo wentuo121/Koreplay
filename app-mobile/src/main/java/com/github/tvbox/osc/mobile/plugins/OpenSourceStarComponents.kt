@@ -196,7 +196,7 @@ internal fun OpenSourceStarStartupDialog(
                     .fillMaxWidth(),
                 shape = themedShape(24.dp),
                 color = opaquePluginSurface(),
-                shadowElevation = 18.dp,
+                shadowElevation = 0.dp,
             ) {
                 Column(
                     Modifier

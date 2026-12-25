@@ -81,6 +81,7 @@ fun SettingRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .tvFocusHighlight(RoundedCornerShape(12.dp))
                 .clickable(onClick = onClick)
                 .padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,

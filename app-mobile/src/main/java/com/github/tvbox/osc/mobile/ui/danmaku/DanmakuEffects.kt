@@ -14,7 +14,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.SingletonImageLoader
@@ -67,6 +69,9 @@ internal fun DanmakuEffectsSettings(
             value = step.toFloat(),
             range = 2f..12f,
             valueLabel = "1 / $step",
+            step = 1f,
+            // 播放器面板单停靠确认键重置；设置页保留重置钮可聚焦
+            remoteReset = !showReset,
             onReset = {
                 step = 4
                 DanmuHelper.setEffectStep(step)
@@ -122,7 +127,7 @@ internal fun DanmakuEffectsSettings(
                     sword = DanmuHelper.effectSword()
                     onChanged()
                 },
-                modifier = Modifier.align(Alignment.End),
+                modifier = Modifier.align(Alignment.End).tvHasFocusRing(RoundedCornerShape(999.dp)),
             ) { Text("恢复特效默认") }
         }
     }

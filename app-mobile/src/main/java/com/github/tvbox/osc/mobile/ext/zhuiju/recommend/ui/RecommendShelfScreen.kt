@@ -1,6 +1,11 @@
 package com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ui
 
 import androidx.compose.animation.core.Animatable
+import com.github.tvbox.osc.mobile.ui.component.tvFocusMemoryRegister
+import com.github.tvbox.osc.mobile.ui.component.TvFastFocusScroll
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -61,7 +66,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -89,6 +93,7 @@ import com.github.tvbox.osc.mobile.ui.adaptive.posterColumns
 import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModelFade
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -96,6 +101,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
 import java.util.Locale
+import com.github.tvbox.osc.mobile.ui.component.tvImageFocusRing
+import androidx.compose.ui.focus.onFocusChanged
 
 private enum class ShelfEntranceMotion {
     CENTER_DEAL,
@@ -145,7 +152,8 @@ internal fun RecommendShelfScreen(
     val galleryState = rememberLazyGridState()
     val archetype = shelf.archetype
     val entranceMotion = remember(shelf.key) { ShelfEntranceMotion.forShelf(shelf.key) }
-    val motionFactor = com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current.motion.factor
+    // 流畅版 TV：入场动画全关（整屏缩放/旋转/错峰入场每帧重组整页）；手机按主题动效设置
+    val motionFactor = if (com.github.tvbox.osc.mobile.ui.theme.isTvUi()) 0f else com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig.current.motion.factor
     val motionEnabled = motionFactor > 0f
     val isStudioBanner = shelf.style == ShelfStyle.STUDIO_PORTAL
 
@@ -209,10 +217,28 @@ internal fun RecommendShelfScreen(
     else if (landscape) 66.dp else 104.dp
     val bottomClearance = bottomNavClearance(16.dp + bottomInset.calculateBottomPadding())
 
+    // 打开二级页初始落焦：有内容落首卡，空/失败落返回/重试；只 claim 一次，翻页加载不抢
+    val firstCardFocus = remember(shelf.key) { FocusRequester() }
+    val backFocus = remember(shelf.key) { FocusRequester() }
+    val retryFocus = remember(shelf.key) { FocusRequester() }
+    var claimedFocus by remember(shelf.key) { mutableStateOf(false) }
+    LaunchedEffect(loading, items.isEmpty(), pager.error) {
+        if (claimedFocus || loading) return@LaunchedEffect
+        if (!com.github.tvbox.osc.mobile.ui.theme.isTvUi()) return@LaunchedEffect
+        delay(280)
+        val target = when {
+            items.isNotEmpty() -> firstCardFocus
+            pager.error -> retryFocus
+            else -> backFocus
+        }
+        if (runCatching { target.requestFocus() }.getOrDefault(false)) claimedFocus = true
+    }
     Box(
         Modifier
             .fillMaxSize()
             .background(if (c.wallpaper) Color.Transparent else c.canvas)
+            // 整屏拦截点击但不吃遥控焦点（原来是巨大无框焦点目标）
+            .focusProperties { canFocus = false }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
     ) {
         ArchetypePrismBackdrop(
@@ -269,6 +295,8 @@ internal fun RecommendShelfScreen(
                     onOpen = onOpen,
                     entranceMotion = entranceMotion,
                     motionFactor = motionFactor,
+                    firstFocus = firstCardFocus,
+                    backFocus = backFocus,
                     modifier = contentModifier,
                 )
             }
@@ -301,6 +329,7 @@ internal fun RecommendShelfScreen(
                     motionFactor = motionFactor,
                     onLoadMore = { loadNextPage() },
                     onOpen = onOpen,
+                    firstFocus = firstCardFocus,
                     modifier = contentModifier,
                 )
             }
@@ -320,6 +349,7 @@ internal fun RecommendShelfScreen(
                     motionFactor = motionFactor,
                     onLoadMore = { loadNextPage() },
                     onOpen = onOpen,
+                    firstFocus = firstCardFocus,
                     modifier = contentModifier,
                 )
             }
@@ -340,6 +370,7 @@ internal fun RecommendShelfScreen(
                     motionFactor = motionFactor,
                     onLoadMore = { loadNextPage() },
                     onOpen = onOpen,
+                    firstFocus = firstCardFocus,
                     modifier = contentModifier,
                 )
             }
@@ -347,10 +378,12 @@ internal fun RecommendShelfScreen(
 
         if (pager.error || pager.needsContinue) {
             Text(
-                text = if (pager.error) "加载失败 · 点击重试" else "继续加载更多",
+                text = if (pager.error) "加载失败 · 按确认键重试" else "继续加载更多",
                 color = c.textPrimary,
                 fontSize = 13.sp,
                 modifier = Modifier.align(Alignment.BottomCenter)
+                    .focusRequester(retryFocus)
+                    .tvFocusHighlight(RoundedCornerShape(24.dp), scaleAmount = 1f)
                     .tabContentPadding()
                     .padding(bottom = bottomClearance + 8.dp)
                     .clip(RoundedCornerShape(24.dp))
@@ -398,7 +431,7 @@ internal fun RecommendShelfScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PrismGlassCircleButton(hazeState = null, onClick = onBack, size = if (landscape) 36.dp else 38.dp) {
+                    PrismGlassCircleButton(hazeState = null, onClick = onBack, modifier = Modifier.focusRequester(backFocus), size = if (landscape) 36.dp else 38.dp) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "返回",
@@ -494,6 +527,8 @@ private fun LandscapeSplitPosterLayout(
     onBack: () -> Unit,
     onLoadMore: suspend () -> Unit,
     onOpen: (RecommendItem) -> Unit,
+    firstFocus: FocusRequester? = null,
+    backFocus: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     val c = Prism.colors
@@ -512,6 +547,7 @@ private fun LandscapeSplitPosterLayout(
                 itemCount = items.size,
                 accent = accent,
                 onBack = onBack,
+                backFocus = backFocus,
             )
         } else {
             LandscapeEditorialRail(
@@ -520,6 +556,7 @@ private fun LandscapeSplitPosterLayout(
                 itemCount = items.size,
                 accent = accent,
                 onBack = onBack,
+                backFocus = backFocus,
             )
             // 柔和渐隐竖向分割线
             Box(
@@ -582,7 +619,7 @@ private fun LandscapeSplitPosterLayout(
                     val gridState = rememberLazyGridState()
                     ShelfLoadMoreEffect(gridState, items.size, cols, onLoadMore)
 
-                    LazyVerticalGrid(
+                    TvFastFocusScroll { LazyVerticalGrid(
                         columns = GridCells.Fixed(cols),
                         state = gridState,
                         modifier = Modifier.fillMaxSize(),
@@ -597,10 +634,11 @@ private fun LandscapeSplitPosterLayout(
                     ) {
                         itemsIndexed(items, key = { idx, it -> "ls_${shelf.key}_${idx}_${it.id}" }) { idx, item ->
                             ArchetypeStaggerEntrance(index = idx, entranceKey = shelf.key, entranceMotion = entranceMotion, cols = cols, played = playedEntrance, motionFactor = motionFactor) {
+                                val cardMod = if (idx == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier
                                 if (isDouban) {
-                                    DoubanBorderlessPosterCard(item = item, onClick = { onOpen(item) })
+                                    DoubanBorderlessPosterCard(item = item, modifier = cardMod, onClick = { onOpen(item) })
                                 } else {
-                                    StudioPosterTile(item = item, onClick = { onOpen(item) })
+                                    StudioPosterTile(item = item, modifier = cardMod, onClick = { onOpen(item) })
                                 }
                             }
                         }
@@ -611,7 +649,7 @@ private fun LandscapeSplitPosterLayout(
                                 }
                             }
                         }
-                    }
+                    } }
                 }
             }
         }
@@ -626,6 +664,7 @@ private fun LandscapeEditorialRail(
     itemCount: Int,
     accent: Color,
     onBack: () -> Unit,
+    backFocus: FocusRequester? = null,
 ) {
     val c = Prism.colors
     val tabletLandscape = windowLayout().let { it.landscape && it.wide }
@@ -637,7 +676,7 @@ private fun LandscapeEditorialRail(
     ) {
         previewPosters.firstOrNull()?.let { backdrop ->
             AsyncImage(
-                model = rememberPicModelFade(backdrop),
+                model = rememberPicModelFade(backdrop, 320),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (c.isDark) 0.14f else 0.055f },
@@ -688,6 +727,8 @@ private fun LandscapeEditorialRail(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
+                        .then(if (backFocus != null) Modifier.focusRequester(backFocus) else Modifier)
+                        .tvFocusHighlight(CircleShape, scaleAmount = 1f)
                         .size(36.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.56f))
@@ -842,7 +883,7 @@ private fun CuratedPosterWall(
                                             else -> 0f
                                         }
                                     }
-                                    .shadow(7.dp, RoundedCornerShape(8.dp), spotColor = c.shadowSpot)
+                                    .tvShadow(7.dp, RoundedCornerShape(8.dp), spotColor = c.shadowSpot)
                                     .clip(RoundedCornerShape(8.dp))
                                     .border(
                                         0.7.dp,
@@ -851,7 +892,7 @@ private fun CuratedPosterWall(
                                     ),
                             ) {
                                 AsyncImage(
-                                    model = rememberPicModelFade(poster),
+                                    model = rememberPicModelFade(poster, 480),
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize(),
@@ -945,7 +986,7 @@ private fun BoxScope.PosterWallCover(
             .align(Alignment.Center)
             .offset(x = x, y = if (primary) 0.dp else 3.dp)
             .graphicsLayer { rotationZ = rotation }
-            .shadow(if (primary) 13.dp else 7.dp, shape, spotColor = c.shadowSpot)
+            .tvShadow(if (primary) 13.dp else 7.dp, shape, spotColor = c.shadowSpot)
             .clip(shape)
             .background(c.surfaceAlt)
             .border(
@@ -956,7 +997,7 @@ private fun BoxScope.PosterWallCover(
             .size(width, height),
     ) {
         AsyncImage(
-            model = rememberPicModelFade(url),
+            model = rememberPicModelFade(url, 480),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
@@ -973,6 +1014,7 @@ private fun LandscapeStudioMonolithRail(
     itemCount: Int,
     accent: Color,
     onBack: () -> Unit,
+    backFocus: FocusRequester? = null,
 ) {
     val c = Prism.colors
     val shape = RoundedCornerShape(22.dp)
@@ -982,14 +1024,14 @@ private fun LandscapeStudioMonolithRail(
             .width(252.dp)
             .fillMaxHeight()
             .padding(start = 24.dp, end = 6.dp, top = 14.dp, bottom = 22.dp)
-            .shadow(if (c.isDark) 10.dp else 16.dp, shape, ambientColor = accent.copy(alpha = 0.28f), spotColor = c.shadowSpot)
+            .tvShadow(if (c.isDark) 10.dp else 16.dp, shape, ambientColor = accent.copy(alpha = 0.28f), spotColor = c.shadowSpot)
             .clip(shape)
             .background(Color(0xFF10131C))
             .border(0.8.dp, accent.copy(alpha = 0.36f), shape),
     ) {
         if (!backdropUrl.isNullOrBlank()) {
             AsyncImage(
-                model = rememberPicModelFade(backdropUrl),
+                model = rememberPicModelFade(backdropUrl, 640),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.Center,
@@ -1028,6 +1070,8 @@ private fun LandscapeStudioMonolithRail(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(14.dp)
+                .then(if (backFocus != null) Modifier.focusRequester(backFocus) else Modifier)
+                .tvFocusHighlight(CircleShape, scaleAmount = 1f)
                 .size(36.dp)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.40f))
@@ -1118,6 +1162,7 @@ private fun WidescreenBackdropGallery(
     motionFactor: Float,
     onLoadMore: suspend () -> Unit,
     onOpen: (RecommendItem) -> Unit,
+    firstFocus: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = modifier) {
@@ -1134,7 +1179,7 @@ private fun WidescreenBackdropGallery(
         }
         ShelfLoadMoreEffect(gridState, items.size, cols, onLoadMore)
 
-        LazyVerticalGrid(
+        TvFastFocusScroll { LazyVerticalGrid(
             columns = GridCells.Fixed(cols),
             state = gridState,
             modifier = Modifier.fillMaxSize(),
@@ -1154,10 +1199,11 @@ private fun WidescreenBackdropGallery(
                             WidescreenLandscapeLeadFeature(
                                 item = lead,
                                 accent = accent,
+                                modifier = if (firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier,
                                 onClick = { onOpen(lead) },
                             )
                         } else {
-                            WidescreenLeadFeature(item = lead, onClick = { onOpen(lead) })
+                            WidescreenLeadFeature(item = lead, modifier = if (firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier, onClick = { onOpen(lead) })
                         }
                     }
                 }
@@ -1175,7 +1221,7 @@ private fun WidescreenBackdropGallery(
                     }
                 }
             }
-        }
+        } }
     }
 }
 
@@ -1184,6 +1230,7 @@ private fun WidescreenBackdropGallery(
 private fun WidescreenLandscapeLeadFeature(
     item: RecommendItem,
     accent: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val c = Prism.colors
@@ -1194,26 +1241,28 @@ private fun WidescreenLandscapeLeadFeature(
     var logoFailed by remember(item.id, logo) { mutableStateOf(false) }
     val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
 
+    var focused by remember { mutableStateOf(false) }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(208.dp)
             .prismPressScale(0.99f)
-            .shadow(if (c.isDark) 10.dp else 14.dp, cardShape, spotColor = c.shadowSpot)
-            .clip(cardShape)
-            .background(c.surface)
-            .border(0.65.dp, c.hairline, cardShape)
+            // 无灰色衬底/无整卡边框：白框只圈左侧剧照，右侧文字在框外
+            .tvFocusMemoryRegister()
+            .onFocusChanged { focused = it.hasFocus }
             .clickable(onClick = onClick),
     ) {
-        // 左侧宽幕剧照（带右下渐融 + 官方透明 Logo）
+        // 左侧宽幕剧照（带右下渐融 + 官方透明 Logo）；焦点框只包剧照，右侧文字在框外
         Box(
             modifier = Modifier
                 .weight(0.54f)
                 .fillMaxHeight()
+                .tvImageFocusRing(RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp), focused)
+                .clip(RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp))
                 .background(c.surfaceAlt),
         ) {
             AsyncImage(
-                model = rememberPicModelFade(art),
+                model = rememberPicModelFade(art, 640),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
@@ -1232,7 +1281,7 @@ private fun WidescreenLandscapeLeadFeature(
                         ),
                 )
                 AsyncImage(
-                    model = rememberPicModelFade(logo),
+                    model = rememberPicModelFade(logo, 400),
                     contentDescription = item.title,
                     contentScale = ContentScale.Fit,
                     alignment = Alignment.BottomStart,
@@ -1316,7 +1365,7 @@ private fun WidescreenLandscapeLeadFeature(
 }
 
 @Composable
-private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
+private fun WidescreenLeadFeature(item: RecommendItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Prism.colors
     val meta = remember(item.id) { parseItemMeta(item) }
     val shape = RoundedCornerShape(18.dp)
@@ -1325,25 +1374,27 @@ private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
     var logoFailed by remember(item.id, logo) { mutableStateOf(false) }
     val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
 
+    var focused by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .prismPressScale(0.985f)
-            .clip(shape)
-            .background(if (c.wallpaper) c.surface else Color.Transparent)
+            // 无灰色衬底：整卡透明，白框只圈剧照图
+            .tvFocusMemoryRegister()
+            .onFocusChanged { focused = it.hasFocus }
             .clickable(onClick = onClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .shadow(if (c.isDark) 10.dp else 14.dp, shape, spotColor = c.shadowSpot)
+                .tvImageFocusRing(shape, focused)
+                .tvShadow(if (c.isDark) 10.dp else 14.dp, shape, spotColor = c.shadowSpot)
                 .clip(shape)
                 .background(c.surfaceAlt)
-                .border(0.6.dp, c.hairline, shape),
         ) {
             AsyncImage(
-                model = rememberPicModelFade(art),
+                model = rememberPicModelFade(art, 640),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
@@ -1362,7 +1413,7 @@ private fun WidescreenLeadFeature(item: RecommendItem, onClick: () -> Unit) {
                         ),
                 )
                 AsyncImage(
-                    model = rememberPicModelFade(logo),
+                    model = rememberPicModelFade(logo, 400),
                     contentDescription = item.title,
                     contentScale = ContentScale.Fit,
                     alignment = Alignment.BottomStart,
@@ -1428,7 +1479,7 @@ private fun GalleryTitle(title: String, fontSize: androidx.compose.ui.unit.TextU
 }
 
 @Composable
-private fun WidescreenCleanTile(item: RecommendItem, onClick: () -> Unit) {
+private fun WidescreenCleanTile(item: RecommendItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Prism.colors
     val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     val meta = remember(item.id) { parseItemMeta(item) }
@@ -1436,23 +1487,26 @@ private fun WidescreenCleanTile(item: RecommendItem, onClick: () -> Unit) {
     val art = item.heroArtUrl()
     val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
 
+    var focused by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .prismPressScale()
+            .tvFocusMemoryRegister()
+            .onFocusChanged { focused = it.hasFocus }
             .clickable(onClick = onClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .shadow(if (c.isDark) 6.dp else 9.dp, shape, spotColor = c.shadowSpot)
+                .tvImageFocusRing(shape, focused)
+                .tvShadow(if (c.isDark) 6.dp else 9.dp, shape, spotColor = c.shadowSpot)
                 .clip(shape)
                 .background(c.surfaceAlt)
-                .border(0.55.dp, c.hairline, shape),
         ) {
             AsyncImage(
-                model = rememberPicModelFade(art),
+                model = rememberPicModelFade(art, 640),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
@@ -1495,12 +1549,13 @@ private fun DoubanFramedGallery(
     motionFactor: Float,
     onLoadMore: suspend () -> Unit,
     onOpen: (RecommendItem) -> Unit,
+    firstFocus: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     val cols = if (landscape) 5 else 3
     ShelfLoadMoreEffect(gridState, items.size, cols, onLoadMore)
 
-    LazyVerticalGrid(
+    TvFastFocusScroll { LazyVerticalGrid(
         columns = GridCells.Fixed(cols),
         state = gridState,
         modifier = modifier,
@@ -1515,7 +1570,7 @@ private fun DoubanFramedGallery(
     ) {
         itemsIndexed(items, key = { idx, it -> "db_${idx}_${it.id}" }) { idx, item ->
             ArchetypeStaggerEntrance(index = idx, entranceKey = entranceKey, entranceMotion = entranceMotion, cols = cols, played = playedEntrance, motionFactor = motionFactor) {
-                DoubanBorderlessPosterCard(item = item, onClick = { onOpen(item) })
+                DoubanBorderlessPosterCard(item = item, modifier = if (idx == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier, onClick = { onOpen(item) })
             }
         }
         if (loadingMore) {
@@ -1525,12 +1580,12 @@ private fun DoubanFramedGallery(
                 }
             }
         }
-    }
+    } }
 }
 
 /** 无白框、无贴纸的纯净悬浮海报卡 */
 @Composable
-private fun DoubanBorderlessPosterCard(item: RecommendItem, onClick: () -> Unit) {
+private fun DoubanBorderlessPosterCard(item: RecommendItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Prism.colors
     val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     val meta = remember(item.id) { parseItemMeta(item) }
@@ -1538,23 +1593,26 @@ private fun DoubanBorderlessPosterCard(item: RecommendItem, onClick: () -> Unit)
     val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
     val isDouban = item.doubanRating != null && item.doubanRating > 0
 
+    var focused by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .prismPressScale()
+            .tvFocusMemoryRegister()
+            .onFocusChanged { focused = it.hasFocus }
             .clickable(onClick = onClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .shadow(if (c.isDark) 6.dp else 10.dp, posterShape, spotColor = c.shadowSpot)
+                .tvImageFocusRing(posterShape, focused)
+                .tvShadow(if (c.isDark) 6.dp else 10.dp, posterShape, spotColor = c.shadowSpot)
                 .clip(posterShape)
                 .background(c.surfaceAlt)
-                .border(0.55.dp, c.hairline, posterShape),
         ) {
             AsyncImage(
-                model = rememberPicModelFade(item.fullPosterPath.ifEmpty { item.fullBackdropPath }),
+                model = rememberPicModelFade(item.fullPosterPath.ifEmpty { item.fullBackdropPath }, 480),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -1620,6 +1678,7 @@ private fun StudioCleanPosterGallery(
     motionFactor: Float,
     onLoadMore: suspend () -> Unit,
     onOpen: (RecommendItem) -> Unit,
+    firstFocus: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = modifier) {
@@ -1637,7 +1696,7 @@ private fun StudioCleanPosterGallery(
 
         val showBrandBanner = shelf.style == ShelfStyle.STUDIO_PORTAL && !landscape
 
-        LazyVerticalGrid(
+        TvFastFocusScroll { LazyVerticalGrid(
             columns = GridCells.Fixed(cols),
             state = gridState,
             modifier = Modifier.fillMaxSize(),
@@ -1661,7 +1720,7 @@ private fun StudioCleanPosterGallery(
             }
             itemsIndexed(items, key = { idx, it -> "stp_${idx}_${it.id}" }) { idx, item ->
                 ArchetypeStaggerEntrance(index = idx, entranceKey = shelf.key, entranceMotion = entranceMotion, cols = cols, played = playedEntrance, motionFactor = motionFactor) {
-                    StudioPosterTile(item = item, onClick = { onOpen(item) })
+                    StudioPosterTile(item = item, modifier = if (idx == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier, onClick = { onOpen(item) })
                 }
             }
             if (loadingMore) {
@@ -1671,7 +1730,7 @@ private fun StudioCleanPosterGallery(
                     }
                 }
             }
-        }
+        } }
     }
 }
 
@@ -1687,14 +1746,14 @@ private fun StudioBrandHeroBanner(
         modifier = Modifier
             .fillMaxWidth()
             .height(138.dp)
-            .shadow(if (c.isDark) 8.dp else 12.dp, shape, ambientColor = accent.copy(alpha = 0.25f), spotColor = c.shadowSpot)
+            .tvShadow(if (c.isDark) 8.dp else 12.dp, shape, ambientColor = accent.copy(alpha = 0.25f), spotColor = c.shadowSpot)
             .clip(shape)
             .background(Color(0xFF13151F))
             .border(0.7.dp, accent.copy(alpha = 0.35f), shape),
     ) {
         if (!backdropUrl.isNullOrBlank()) {
             AsyncImage(
-                model = rememberPicModelFade(backdropUrl),
+                model = rememberPicModelFade(backdropUrl, 640),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
@@ -1749,30 +1808,33 @@ private fun StudioBrandHeroBanner(
 }
 
 @Composable
-private fun StudioPosterTile(item: RecommendItem, onClick: () -> Unit) {
+private fun StudioPosterTile(item: RecommendItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Prism.colors
     val tabletLandscape = windowLayout().let { it.landscape && it.wide }
     val meta = remember(item.id) { parseItemMeta(item) }
     val shape = RoundedCornerShape(12.dp)
     val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
 
+    var focused by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .prismPressScale()
+            .tvFocusMemoryRegister()
+            .onFocusChanged { focused = it.hasFocus }
             .clickable(onClick = onClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .shadow(if (c.isDark) 6.dp else 9.dp, shape, spotColor = c.shadowSpot)
+                .tvImageFocusRing(shape, focused)
+                .tvShadow(if (c.isDark) 6.dp else 9.dp, shape, spotColor = c.shadowSpot)
                 .clip(shape)
                 .background(c.surfaceAlt)
-                .border(0.55.dp, c.hairline, shape),
         ) {
             AsyncImage(
-                model = rememberPicModelFade(item.fullPosterPath.ifEmpty { item.fullBackdropPath }),
+                model = rememberPicModelFade(item.fullPosterPath.ifEmpty { item.fullBackdropPath }, 480),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -1807,7 +1869,7 @@ private fun ArchetypePrismBackdrop(
     Box(Modifier.fillMaxSize()) {
         if (!artUrl.isNullOrBlank()) {
             AsyncImage(
-                model = rememberPicModelFade(artUrl),
+                model = rememberPicModelFade(artUrl, 640),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
@@ -1900,14 +1962,14 @@ private fun CardDealPosterStack(
                     .graphicsLayer {
                         rotationZ = fan * 8f
                     }
-                    .shadow(18.dp, shape, spotColor = accent.copy(alpha = 0.48f))
+                    .tvShadow(18.dp, shape, spotColor = accent.copy(alpha = 0.48f))
                     .clip(shape)
                     .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.72f), Color(0xFF111827), Color(0xFF080B12))))
                     .border(1.dp, Color.White.copy(alpha = 0.72f), shape),
             ) {
                 if (art.isNotBlank()) {
                     AsyncImage(
-                        model = rememberPicModelFade(art),
+                        model = rememberPicModelFade(art, 640),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

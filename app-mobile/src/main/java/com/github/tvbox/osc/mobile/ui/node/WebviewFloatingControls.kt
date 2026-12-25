@@ -52,7 +52,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -136,7 +135,6 @@ internal fun WebviewFloatingControls(
                 .offset { IntOffset(ballX.coerceIn(0f, maxX).roundToInt(), ballY.roundToInt()) }
                 .size(ballSize)
                 .graphicsLayer { this.alpha = alpha }
-                .shadow(6.dp, ballShape)
                 .clip(ballShape)
                 .background(Color(0xFF303034))
                 .testTag("webviewFloatingBall")
@@ -200,7 +198,6 @@ internal fun WebviewFloatingControls(
                     .offset { IntOffset(menuX.roundToInt(), menuY.roundToInt()) }
                     .width(menuWidth)
                     .heightIn(max = menuHeight)
-                    .shadow(14.dp, RoundedCornerShape(26.dp))
                     .clip(RoundedCornerShape(26.dp))
                     .background(Color(0xF52B2B30))
                     .testTag("webviewFloatingMenu")

@@ -38,6 +38,7 @@ import com.github.tvbox.osc.mobile.ui.modern.ModernIconButton
 import com.github.tvbox.osc.mobile.ui.modern.ModernIcons
 import com.github.tvbox.osc.mobile.ui.modern.ModernSegmented
 import com.github.tvbox.osc.mobile.ui.modern.modernPalette
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 
 /** 弹幕时延现代版：大号当前值 + 提前/延后分段 + 分钟/秒步进器 + 快捷档 + 取消/确认（计算与经典一致） */
 @OptIn(ExperimentalLayoutApi::class)
@@ -73,7 +74,8 @@ internal fun ModernDanmakuDelay(session: PlayerSession, onDismiss: () -> Unit) {
             Text("正值提前、负值延后，最长 120 分钟", color = palette.secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
         }
         Spacer(Modifier.height(14.dp))
-        ModernSegmented(listOf("提前", "延后"), if (ahead) 0 else 1, onSelect = { ahead = it == 0 })
+        // 初始焦点落分段控件（旧版现代时延无初始候选，焦点留在坞上）
+        ModernSegmented(listOf("提前", "延后"), if (ahead) 0 else 1, onSelect = { ahead = it == 0 }, modifier = Modifier.panelInitialFocus(true))
         Spacer(Modifier.height(12.dp))
         Stepper("分钟", "$minutes", onMinus = { if (minutes > 0) minutes-- }, onPlus = { if (minutes < 120) minutes++ }) { text ->
             minutes = (text.toIntOrNull() ?: 0).coerceIn(0, 120)
@@ -88,18 +90,18 @@ internal fun ModernDanmakuDelay(session: PlayerSession, onDismiss: () -> Unit) {
         Spacer(Modifier.height(14.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("延后1分" to -60_000L, "延后10秒" to -10_000L, "重置" to 0L, "提前10秒" to 10_000L, "提前1分" to 60_000L)
-                .forEach { (label, offset) -> ModernChip(label, selected = false, onClick = { apply(offset) }) }
+                .forEach { (label, offset) -> ModernChip(label, selected = false, onClick = { apply(offset) }, modifier = Modifier.panelInitialFocus()) }
         }
         Spacer(Modifier.height(18.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ModernButton("取消", onClick = onDismiss, prominent = false, modifier = Modifier.weight(1f))
+            ModernButton("取消", onClick = onDismiss, prominent = false, modifier = Modifier.weight(1f).panelInitialFocus())
             ModernButton(
                 "确认",
                 onClick = {
                     session.setDanmakuOffset(offsetMs())
                     onDismiss()
                 },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).panelInitialFocus(),
             )
         }
     }
@@ -115,7 +117,7 @@ private fun Stepper(title: String, value: String, onMinus: () -> Unit, onPlus: (
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, color = palette.label, fontSize = 16.sp, modifier = Modifier.weight(1f))
-        ModernIconButton(ModernIcons.Minus, "减少", onClick = { editing = null; onMinus() }, size = 34.dp, iconSize = 16.dp, background = palette.fillStrong)
+        ModernIconButton(ModernIcons.Minus, "减少", onClick = { editing = null; onMinus() }, modifier = Modifier.panelInitialFocus(), size = 34.dp, iconSize = 16.dp, background = palette.fillStrong)
         Box(Modifier.width(76.dp), contentAlignment = Alignment.Center) {
             BasicTextField(
                 value = editing ?: value,
@@ -127,8 +129,9 @@ private fun Stepper(title: String, value: String, onMinus: () -> Unit, onPlus: (
                 textStyle = TextStyle(color = palette.label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, fontFeatureSettings = "tnum"),
                 cursorBrush = SolidColor(palette.accent),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.panelInitialFocus().tvHasFocusRing(RoundedCornerShape(8.dp)).padding(vertical = 4.dp),
             )
         }
-        ModernIconButton(ModernIcons.Plus, "增加", onClick = { editing = null; onPlus() }, size = 34.dp, iconSize = 16.dp, background = palette.fillStrong)
+        ModernIconButton(ModernIcons.Plus, "增加", onClick = { editing = null; onPlus() }, modifier = Modifier.panelInitialFocus(), size = 34.dp, iconSize = 16.dp, background = palette.fillStrong)
     }
 }

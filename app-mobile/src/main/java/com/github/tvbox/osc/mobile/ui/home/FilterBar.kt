@@ -62,6 +62,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.FilterGroup
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.tvFocusMemoryRegister
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import com.github.tvbox.osc.mobile.data.FilterOption
 import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperSurface
 
@@ -78,6 +88,8 @@ fun FilterBar(
     selected: Map<String, String>,
     onSelect: (String, String) -> Unit,
     modifier: Modifier = Modifier,
+    /** 末行下键出口（交回原生海报墙）；返回 false 时放行几何搜索（空状态重试钮） */
+    onExitDown: () -> Boolean = { false },
 ) {
     val scheme = MaterialTheme.colorScheme
     var sheetGroup by remember { mutableStateOf<FilterGroup?>(null) }
@@ -85,7 +97,16 @@ fun FilterBar(
     val maxRows = if (com.github.tvbox.osc.mobile.ui.adaptive.windowLayout().let { it.landscape && it.heightDp < 720 }) 2 else MAX_VISIBLE_ROWS
     val visibleRows = groups.size.coerceAtMost(maxRows)
 
-    Column(modifier.fillMaxWidth().background(wallpaperSurface(scheme.surface))) {
+    var focusedRow by remember { mutableStateOf(-1) }
+    Column(
+        modifier.fillMaxWidth().background(wallpaperSurface(scheme.surface))
+            .onPreviewKeyEvent { event ->
+                // 只有末行下键交海报墙；中间行下键几何去下一行，首行上键几何回分类行
+                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown &&
+                    focusedRow == groups.lastIndex
+                ) onExitDown() else false
+            },
+    ) {
         LazyColumn(Modifier.height((44 * visibleRows).dp)) {
             // 源站可能返回重复的筛选 key（如 cate_id），key 必须带索引，否则 LazyColumn 直接崩
             itemsIndexed(groups, key = { index, group -> "${group.key}#$index" }) { index, group ->
@@ -108,7 +129,8 @@ fun FilterBar(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(44.dp),
+                        .height(44.dp)
+                        .onFocusChanged { if (it.hasFocus) focusedRow = index },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
@@ -135,6 +157,7 @@ fun FilterBar(
                             }
                         }
                         if (canExpand) {
+                            var expandFocused by remember { mutableStateOf(false) }
                             Box(
                                 Modifier
                                     .align(Alignment.CenterEnd)
@@ -146,15 +169,17 @@ fun FilterBar(
                                 Box(
                                     Modifier
                                         .size(28.dp)
+                                        .onFocusChanged { expandFocused = it.isFocused }
+                                        .tvFocusMemoryRegister()
                                         .clip(CircleShape)
-                                        .background(scheme.surfaceVariant)
+                                        .background(if (expandFocused) Color.White else scheme.surfaceVariant)
                                         .clickable { sheetGroup = group },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         Icons.Rounded.KeyboardArrowDown,
                                         contentDescription = "展开${group.name.ifEmpty { "筛选" }}",
-                                        tint = scheme.primary,
+                                        tint = if (expandFocused) Color(0xFF141433) else scheme.primary,
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
@@ -193,13 +218,15 @@ fun FilterBar(
 @Composable
 private fun FilterChip(name: String, selected: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    var chipFocused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
-    val isLight = scheme.surface.luminance() > 0.5f
+    val isLight = scheme.onSurface.luminance() < 0.5f // 玻璃色板 surface 半透明白，靠文字色判明暗
     val jellyBg = if (selected) scheme.primary.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.12f)
     val jellyBorder = if (selected) scheme.primary.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.32f)
     val topLight = Color.White.copy(alpha = if (selected) 0.32f else 0.2f)
     Box(
         Modifier
+            .tvFocusHighlight(shape)
             .clip(shape)
             .then(
                 if (isLight) {
@@ -252,6 +279,12 @@ fun FilterGroupSheet(
     // 壁纸模式下页面的 surface 是透明的：面板要换回原主题配色，不然底色透明、字和壁纸叠在一起
     com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
     val scheme = MaterialTheme.colorScheme
+    // 打开落当前选中项（无选中落第一项），不靠 ModalBottomSheet 默认焦点猜
+    val sheetInitialFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(200)
+        runCatching { sheetInitialFocus.requestFocus() }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -297,6 +330,7 @@ fun FilterGroupSheet(
                     tint = scheme.onSurfaceVariant,
                     modifier = Modifier
                         .size(22.dp)
+                        .tvFocusHighlight(CircleShape)
                         .clickable(onClick = onDismiss),
                 )
             }
@@ -319,12 +353,15 @@ fun FilterGroupSheet(
                     horizontalArrangement = Arrangement.spacedBy(spacing),
                     verticalArrangement = Arrangement.spacedBy(spacing),
                 ) {
-                    group.options.forEach { option ->
+                    group.options.forEachIndexed { optionIndex, option ->
                         FilterOptionCell(
                             option = option,
                             selected = option.value == currentValue,
                             width = cellWidth,
                             onClick = { onPick(option.value) },
+                            modifier = if (option.value == currentValue ||
+                                (group.options.none { it.value == currentValue } && optionIndex == 0)
+                            ) Modifier.focusRequester(sheetInitialFocus) else Modifier,
                         )
                     }
                 }
@@ -340,17 +377,20 @@ private fun FilterOptionCell(
     selected: Boolean,
     width: androidx.compose.ui.unit.Dp,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    var cellFocused by remember { mutableStateOf(false) }
     Box(
-        Modifier
+        modifier
             .width(width)
             .height(46.dp)
+            .onFocusChanged { cellFocused = it.isFocused }
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) scheme.primaryContainer else wallpaperSurface(scheme.surface))
+            .background(if (cellFocused) Color.White else if (selected) scheme.primaryContainer else wallpaperSurface(scheme.surface))
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) scheme.primary else scheme.outlineVariant,
+                color = if (cellFocused) Color.Transparent else if (selected) scheme.primary else scheme.outlineVariant,
                 shape = RoundedCornerShape(10.dp),
             )
             .clickable(onClick = onClick)
@@ -360,7 +400,7 @@ private fun FilterOptionCell(
         Text(
             text = option.name,
             fontSize = 13.sp,
-            color = if (selected) scheme.primary else scheme.onSurface,
+            color = if (cellFocused) Color(0xFF141433) else if (selected) scheme.primary else scheme.onSurface,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             textAlign = TextAlign.Center,
             maxLines = 1,

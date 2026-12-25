@@ -9,10 +9,6 @@ import android.content.pm.ActivityInfo
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,7 +28,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -48,7 +43,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
@@ -71,6 +65,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,10 +76,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -106,12 +109,21 @@ import com.github.tvbox.osc.mobile.data.live.LiveUiState
 import com.github.tvbox.osc.mobile.data.live.LiveViewModel
 import com.github.tvbox.osc.mobile.ui.player.BackgroundPlaybackService
 import com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs
+import com.github.tvbox.osc.mobile.ui.player.TvFrostedTheme
+import com.github.tvbox.osc.mobile.ui.player.panelTvFocusEnabled
+import com.github.tvbox.osc.mobile.ui.player.rememberTvFrostedPalette
+import com.github.tvbox.osc.mobile.ui.player.tvFrostedGlass
+import com.github.tvbox.osc.mobile.ui.component.TvWhitePillButton
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
-import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperCardBorder
 import com.github.tvbox.osc.util.HawkConfig
 import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.delay
@@ -119,6 +131,18 @@ import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.map
 
 private enum class LiveSheet { None, Lines, Configs, Settings }
+
+private enum class LiveEntryFocus { Channel, Preview, Program }
+
+/** 退全屏焦点守卫状态（不进组合读取，写它不触发重组） */
+private class LiveFocusState {
+    var channelFocused = false
+    var previewFocused = false
+    var programFocused = false
+    var userMovedAt = 0L
+    /** 进全屏前焦点在哪：退全屏落回原处，不再一律甩回频道行 */
+    var entry = LiveEntryFocus.Channel
+}
 
 /** 频道 Tab：竖屏播放器 + 正在播卡片 + 频道/节目单；点全屏横屏铺满 */
 @Composable
@@ -139,14 +163,27 @@ fun LiveScreen(
     // 0 横屏，1 竖屏全屏
     var portraitFull by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf(LiveSheet.None) }
-    var showCast by remember { mutableStateOf(false) }
     var unlockGroup by remember { mutableStateOf<Int?>(null) }
     var page by rememberSaveable { mutableIntStateOf(0) }
+    val tv = isTvUi()
+    // TV 三栏焦点落点：频道栏正在播那行 / 左栏小窗信息行 / 节目单直播中那行
+    val channelFocus = remember { FocusRequester() }
+    val previewFocus = remember { FocusRequester() }
+    val programFocus = remember { FocusRequester() }
+    val focusState = remember { LiveFocusState() }
+    val onChannelFocusChanged = remember { { focused: Boolean -> focusState.channelFocused = focused } }
+    val onPreviewFocusChanged = remember { { focused: Boolean -> focusState.previewFocused = focused } }
+    val onProgramFocusChanged = remember { { focused: Boolean -> focusState.programFocused = focused } }
+    // 全屏期间冻结小窗布局边距：导航隐藏/系统栏变化会改 insets，
+    // 原隐藏页跟着整页重排、退全屏再排回来，过渡闪跳
+    var frozenInsets by remember { mutableStateOf<Triple<Dp, Dp, Dp>?>(null) }
+    // 保活后直播页切走只隐藏：隐藏时停播/停轮询/停焦点守卫，可见时恢复当前频道。
+    // 等价于原销毁语义（离开即停、回来重播当前台），只是播放器与频道列表不再重建。
+    val pageVisible = com.github.tvbox.osc.mobile.ui.LocalPageVisible.current
 
-    LaunchedEffect(revision) { vm.ensureLoaded() }
+    LaunchedEffect(revision, pageVisible) { if (pageVisible) vm.ensureLoaded() }
 
     DisposableEffect(player) {
-        Hawk.put(HawkConfig.PLAYER_IS_LIVE, true)
         player.onStall = { wasPlaying -> vm.onPlaybackStalled(wasPlaying) }
         player.onStarted = { vm.onPlaybackStarted() }
         onDispose {
@@ -155,15 +192,28 @@ fun LiveScreen(
             player.release()
         }
     }
-    // 每次重新加载配置后 playerType / 比例可能变了，先套内核，套完把正在播的地址接回去
-    LaunchedEffect(state.groups) {
-        if (state.groups.isEmpty()) return@LaunchedEffect
+    // 每次重新加载配置后 playerType / 比例可能变了，先套内核，套完把正在播的地址接回去。
+    // 保活返回不重复套内核（applyConfig 会 release+init 播放器，是进页重活）：
+    // 只在 groups 真换了一份且页面可见时套，隐藏期间换的配置等可见时补套。
+    var appliedGroups by remember { mutableStateOf<Any?>(null) }
+    LaunchedEffect(state.groups, pageVisible) {
+        if (!pageVisible || state.groups.isEmpty() || state.groups === appliedGroups) return@LaunchedEffect
+        appliedGroups = state.groups
         val pb = state.playback
         player.applyConfig()
         if (pb != null && player.hasSource && !pb.switchDecoder) player.play(pb.url, pb.headers)
     }
     // 直接收集播放请求，确保 Activity 停止重组后通知切台及断线重连仍会应用到播放器。
-    LaunchedEffect(player, vm) {
+    // 隐藏时停播并退出收集（切台/重连请求不在后台起播），可见时重新收集、
+    // 当前 playback 立即重播，效果与原销毁重建一致。
+    LaunchedEffect(player, vm, pageVisible) {
+        if (!pageVisible) {
+            Hawk.put(HawkConfig.PLAYER_IS_LIVE, false)
+            BackgroundPlaybackService.disable(context, player)
+            player.stop()
+            return@LaunchedEffect
+        }
+        Hawk.put(HawkConfig.PLAYER_IS_LIVE, true)
         vm.state.map { it.playback }.distinctUntilChangedBy { it?.token }.collect { pb ->
             if (pb == null) {
                 player.stop()
@@ -176,7 +226,7 @@ fun LiveScreen(
     }
 
     val backgroundPlayback = PlaybackPrefs.backgroundPlay
-    val shouldRunBackgroundService = backgroundPlayback && state.playback != null && !state.loading && state.revision == revision
+    val shouldRunBackgroundService = pageVisible && backgroundPlayback && state.playback != null && !state.loading && state.revision == revision
     DisposableEffect(player, shouldRunBackgroundService) {
         if (shouldRunBackgroundService) {
             BackgroundPlaybackService.enable(
@@ -212,7 +262,8 @@ fun LiveScreen(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(activity, com.github.tvbox.osc.mobile.ui.player.PipController.inPip) {
+    LaunchedEffect(activity, pageVisible, com.github.tvbox.osc.mobile.ui.player.PipController.inPip) {
+        if (!pageVisible) return@LaunchedEffect
         while (true) {
             val inPip = com.github.tvbox.osc.mobile.ui.player.PipController.inPip ||
                 activity?.isInPictureInPictureMode == true
@@ -242,8 +293,11 @@ fun LiveScreen(
     }
 
     val immersive = fullscreen || pip
-    LaunchedEffect(immersive) { onFullscreenChanged(immersive) }
+    LaunchedEffect(immersive, pageVisible) { onFullscreenChanged(immersive && pageVisible) }
     LaunchedEffect(fullscreen, portraitFull) {
+        // TV 本就是横屏且无系统栏遮挡：藏/显系统栏+请求方向只会改 insets
+        // 触发整页重排，进出全屏闪跳，TV 直接跳过
+        if (tv) return@LaunchedEffect
         val act = activity ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
         if (fullscreen) {
@@ -262,11 +316,65 @@ fun LiveScreen(
             onFullscreenChanged(false)
             activity?.let {
                 WindowCompat.getInsetsController(it.window, it.window.decorView).show(WindowInsetsCompat.Type.systemBars())
-                it.releaseOrientation()
+                if (!tv) it.releaseOrientation()
             }
         }
     }
-    BackHandler(enabled = fullscreen) { fullscreen = false }
+    BackHandler(enabled = pageVisible && fullscreen) { fullscreen = false }
+    LaunchedEffect(fullscreen) {
+        if (fullscreen) {
+            // 小窗开着的底部弹层/密码框进全屏后不可见却还吃返回键，
+            // 按返回先关它、画面纹丝不动，就是「退出全屏失灵」
+            sheet = LiveSheet.None
+            unlockGroup = null
+            // 导航行随全屏隐藏、按钮销毁记下待恢复，退全屏重现会抢当前频道行焦点
+            com.github.tvbox.osc.mobile.ui.navigation.clearPendingTvNavFocus()
+        }
+    }
+    LaunchedEffect(tv, fullscreen, state.hasData, pageVisible) {
+        if (!pageVisible || !tv || fullscreen || !state.hasData) return@LaunchedEffect
+        // 退全屏落回进全屏前的位置（频道行/小窗信息行/节目单行），导航只保持
+        // 「直播」选中态。顶导航重组后有 250ms pending 恢复、TvFocusMemory
+        // 有 350ms 延迟恢复，都会在落焦后抢走，所以核对落点真聚焦并在
+        // 约 1.5s 守卫窗内被抢走就补回；用户自己按方向键移动则立刻停守。
+        if (state.playGroup >= 0 && state.browseGroup != state.playGroup && !state.isLocked(state.playGroup)) {
+            vm.browseGroup(state.playGroup)
+        }
+        val entry = focusState.entry
+        var programTarget = entry == LiveEntryFocus.Program && state.programs.isNotEmpty()
+        val target = {
+            when {
+                entry == LiveEntryFocus.Channel -> channelFocus
+                programTarget -> programFocus
+                else -> previewFocus
+            }
+        }
+        val targetFocused = {
+            when {
+                entry == LiveEntryFocus.Channel -> focusState.channelFocused
+                programTarget -> focusState.programFocused
+                else -> focusState.previewFocused
+            }
+        }
+        focusState.channelFocused = false
+        focusState.previewFocused = false
+        focusState.programFocused = false
+        focusState.userMovedAt = 0L
+        val start = System.currentTimeMillis()
+        var attempts = 0
+        // 不等 60ms：原先退全屏先无焦点一小段，连按方向键会丢/几何乱跳；
+        // 立刻落焦、被延迟恢复抢走再补回即可
+        while (System.currentTimeMillis() - start < 1500) {
+            if (focusState.userMovedAt > start) break
+            if (targetFocused() && System.currentTimeMillis() - start > 700) break
+            if (!targetFocused()) {
+                // 节目单滚远时直播中那行未组合、请求落空：几次不成就回退信息行，不丢焦
+                if (programTarget && ++attempts > 4) programTarget = false
+                runCatching { target().requestFocus() }
+            }
+            delay(80)
+        }
+    }
 
     val currentState by rememberUpdatedState(state)
     val askUnlockOrBrowse: (Int) -> Unit = { index ->
@@ -289,8 +397,8 @@ fun LiveScreen(
                 decoder = player.decoder,
                 timeout = timeout,
                 speed = player.speed,
-                showSpeed = state.replay != null,
-                url = state.playback?.url.orEmpty(),
+                showSpeed = currentState.replay != null,
+                url = currentState.playback?.url.orEmpty(),
             ),
             palette = palette,
             onScale = player::changeScale,
@@ -303,10 +411,26 @@ fun LiveScreen(
             onCopyUrl = copyUrl,
         )
     }
-    val actions = LiveActions(
-        toggleFullscreen = { fullscreen = !fullscreen },
+    // remember 住 actions：原每次重组新建整套 lambda，下游所有行/面板都无法跳过重组
+    val actions = remember(vm, player, tv) { LiveActions(
+        toggleFullscreen = {
+            if (!fullscreen) {
+                focusState.entry = when {
+                    focusState.programFocused -> LiveEntryFocus.Program
+                    focusState.previewFocused -> LiveEntryFocus.Preview
+                    else -> LiveEntryFocus.Channel
+                }
+            }
+            fullscreen = !fullscreen
+        },
         browseGroup = askUnlockOrBrowse,
-        selectChannel = vm::selectChannel,
+        selectChannel = { group, channel ->
+            vm.selectChannel(group, channel)
+            if (tv) {
+                focusState.entry = LiveEntryFocus.Channel
+                fullscreen = true
+            }
+        },
         toggleFavorite = vm::toggleFavorite,
         selectLine = vm::selectLine,
         previous = vm::previousChannel,
@@ -317,7 +441,6 @@ fun LiveScreen(
             vm.playReplay(program)?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
                 ?: Toast.makeText(context, "开始回看：${program.title}", Toast.LENGTH_SHORT).show()
         },
-        replayReason = vm::replayUnsupportedReason,
         selectEpgDay = vm::selectEpgDay,
         resumeLive = {
             vm.resumeLive()
@@ -328,7 +451,7 @@ fun LiveScreen(
         openLines = { sheet = LiveSheet.Lines },
         rotate = { portraitFull = !portraitFull },
         settings = settingsContent,
-    )
+    ) }
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val statusBarBg = MaterialTheme.colorScheme.background
@@ -338,20 +461,67 @@ fun LiveScreen(
         SystemBarIconClaim(lightIcons = statusBarBg.isDarkTone())
     }
 
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        Modifier.fillMaxSize().onPreviewKeyEvent { e ->
+            // 只记录不拦截：焦点已在当前频道行时用户按方向键 = 主动移动，退全屏守卫停手
+            if (!fullscreen && e.type == KeyEventType.KeyDown &&
+                (focusState.channelFocused || focusState.previewFocused || focusState.programFocused) &&
+                (e.key == Key.DirectionUp || e.key == Key.DirectionDown ||
+                    e.key == Key.DirectionLeft || e.key == Key.DirectionRight)
+            ) {
+                focusState.userMovedAt = System.currentTimeMillis()
+            }
+            false
+        },
+    ) {
         // 横屏（非全屏）：左边播放器 + 正在播，右边频道/节目单；让出左侧导航栏与右侧安全区
         val railInset = com.github.tvbox.osc.mobile.ui.adaptive.LocalNavRailInset.current
-        val endInset = com.github.tvbox.osc.mobile.ui.adaptive.safeEndInset()
-        val startInset = if (railInset > 0.dp) railInset else com.github.tvbox.osc.mobile.ui.adaptive.safeStartInset()
+        val rawEndInset = com.github.tvbox.osc.mobile.ui.adaptive.safeEndInset()
+        val rawStartInset = if (railInset > 0.dp) railInset else com.github.tvbox.osc.mobile.ui.adaptive.safeStartInset()
+        SideEffect { if (!immersive) frozenInsets = Triple(rawStartInset, rawEndInset, statusTop) }
+        val frozen = if (immersive) frozenInsets else null
+        val startInset = frozen?.first ?: rawStartInset
+        val endInset = frozen?.second ?: rawEndInset
+        val layoutStatusTop = frozen?.third ?: statusTop
         val split = maxWidth > maxHeight && maxWidth >= 560.dp
         val usableWidth = maxWidth - startInset - endInset
         // 播放器宽度：最多占 60%，并保证下面还放得下一行「正在播」
         val leftWidth = if (split) {
-            minOf(usableWidth * 0.6f, (maxHeight - statusTop - 64.dp) * 16f / 9f).coerceAtLeast(240.dp)
+            minOf(usableWidth * 0.6f, (maxHeight - layoutStatusTop - 64.dp) * 16f / 9f).coerceAtLeast(240.dp)
         } else {
             0.dp
         }
-        if (!immersive) {
+        // TV 三栏镜像（Koh 定版）：左预览+台名/节目单（约55%）/ 右分组+频道
+        val tvThree = tv && usableWidth >= 720.dp
+        val tvHeaderHeight = 52.dp
+        val tvGroupWidth = (usableWidth * 0.125f).coerceIn(128.dp, 168.dp) // 分组加宽不截断，频道列相应收紧
+        val tvPreviewWidth = minOf(
+            usableWidth * 0.57f,
+            (maxHeight - layoutStatusTop - tvHeaderHeight - 190.dp).coerceAtLeast(180.dp) * 16f / 9f + 22.dp,
+        ).coerceIn(320.dp, usableWidth * 0.60f)
+        val tvBrowserWidth = (usableWidth - tvPreviewWidth - 1.dp).coerceAtLeast(300.dp)
+        // 页面常驻组合、全屏时只藏起来：原 if(!immersive) 把三栏整页移出组合，
+        // 进全屏销毁、退全屏整页重组+两条懒列表重建+台标重解码，又卡又丢焦点落点。
+        // 现在进出只切播放层尺寸，列表滚动/落点行节点都保留；隐藏期不绘制
+        // （原 alpha0 图层仍录制整页绘制命令）、onEnter Cancel 挡方向键、语义清空。
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(
+                    if (immersive) {
+                        Modifier
+                            .drawWithContent { }
+                            .focusGroup()
+                            .focusProperties {
+                                canFocus = false
+                                onEnter = { FocusRequester.Cancel }
+                            }
+                            .clearAndSetSemantics { }
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
             val pagePadding = Modifier.padding(start = startInset, end = endInset)
             when {
                 !state.hasConfig -> EmptyState(
@@ -360,10 +530,10 @@ fun LiveScreen(
                     subtitle = "支持 TVBox 直播配置、m3u / txt 订阅和本地文件",
                     action = "添加直播源",
                     onAction = onOpenConfig,
-                    modifier = pagePadding.padding(top = statusTop),
+                    modifier = pagePadding.padding(top = layoutStatusTop),
                 )
                 !state.hasData && state.loading -> Box(pagePadding) {
-                    LoadingSkeleton(statusTop, state.configName, wallpaperActive)
+                    LoadingSkeleton(layoutStatusTop, state.configName, wallpaperActive)
                 }
                 !state.hasData && state.error.isNotEmpty() -> EmptyState(
                     icon = Icons.Rounded.CloudOff,
@@ -372,13 +542,13 @@ fun LiveScreen(
                     action = "重新加载",
                     onAction = { vm.load(force = true) },
                     secondary = "切换直播源" to { sheet = LiveSheet.Configs },
-                    modifier = pagePadding.padding(top = statusTop),
+                    modifier = pagePadding.padding(top = layoutStatusTop),
                 )
                 else -> Column(Modifier.fillMaxSize()) {
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .height(statusTop)
+                            .height(layoutStatusTop)
                             .then(if (wallpaperActive) Modifier else Modifier.background(statusBarBg)),
                     )
                     val strip: @Composable () -> Unit = {
@@ -387,8 +557,19 @@ fun LiveScreen(
                             player = player,
                             onLines = { sheet = LiveSheet.Lines },
                             onSettings = { sheet = LiveSheet.Settings },
-                            onPrograms = { page = 1 },
+                            onPrograms = {
+                                // TV 三栏：小窗信息行确认 = 全屏放大（下键进节目单上下看）；
+                                // 非三栏保持原样，点整行切到节目单页
+                                if (tvThree) { focusState.entry = LiveEntryFocus.Preview; fullscreen = true } else page = 1
+                            },
                             onResumeLive = actions.resumeLive,
+                            // TV 三栏左栏落点：分组栏左键先落这里，不再直接全屏
+                            previewFocus = if (tvThree) previewFocus else null,
+                            onPreviewLeftExit = if (tvThree) ({ focusState.entry = LiveEntryFocus.Preview; fullscreen = true }) else null,
+                            onPreviewFocusChanged = if (tvThree) onPreviewFocusChanged else null,
+                            previewRightFocus = if (tvThree) channelFocus else null,
+                            // 节目单为空时下键停在信息行，不几何乱跳到右栏
+                            previewDownTrap = tvThree && state.programs.isEmpty(),
                         )
                     }
                     val browser: @Composable (Modifier) -> Unit = { modifier ->
@@ -403,7 +584,119 @@ fun LiveScreen(
                             modifier = modifier,
                         )
                     }
-                    if (split) {
+                    if (tvThree) {
+                        // 顶栏：直播标题 + 直播源切换/刷新/直播配置（原 BrowserPanel 头部功能不丢）
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(tvHeaderHeight)
+                                .then(pagePadding)
+                                .padding(start = 16.dp, end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "直播",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.width(16.dp))
+                            Row(
+                                Modifier
+                                    .widthIn(max = 320.dp)
+                                    .tvFocusHighlight(RoundedCornerShape(999.dp), scaleAmount = 1f, outlineInset = 2.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(999.dp))
+                                    .clickable(
+                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                        indication = null,
+                                    ) { sheet = LiveSheet.Configs }
+                                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    listOfNotNull(
+                                        state.configName.ifBlank { null },
+                                        state.variants.getOrNull(state.variantIndex)?.takeIf { state.variants.size > 1 },
+                                    ).joinToString(" · ").ifBlank { "直播源" },
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Icon(
+                                    Icons.Rounded.ExpandMore, "切换直播源",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            PanelIcon(Icons.Rounded.Refresh, "刷新") { vm.load(force = true) }
+                            Spacer(Modifier.width(12.dp))
+                            PanelIcon(Icons.Rounded.Settings, "直播配置", onOpenConfig)
+                        }
+                        Row(Modifier.fillMaxWidth().weight(1f).then(pagePadding)) {
+                            Column(
+                                Modifier
+                                    .width(tvPreviewWidth)
+                                    .fillMaxHeight()
+                                    .padding(start = 12.dp, end = 10.dp, bottom = 12.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    // 实心底（原黑26%半透明大面积叠层，滚动节目单时整栏 alpha 混合）
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)),
+                            ) {
+                                // 预览占位：播放器节点叠在这里，全屏时同一节点铺满不重建
+                                Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                                strip()
+                                ProgramList(
+                                    programs = state.programs,
+                                    epgLoading = state.epgLoading,
+                                    epgDay = state.epgDay,
+                                    replay = state.replay,
+                                    supportsCatchup = state.supportsCatchup,
+                                    palette = themePalette(),
+                                    onReplay = actions.replay,
+                                    onResumeLive = actions.resumeLive,
+                                    onSelectDay = actions.selectEpgDay,
+                                    modifier = Modifier.weight(1f),
+                                    bottomPadding = com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance(24.dp),
+                                    tvFocus = true,
+                                    firstFocus = programFocus,
+                                    onFirstFocusChanged = onProgramFocusChanged,
+                                    rightFocus = channelFocus,
+                                    onLeftExit = { focusState.entry = LiveEntryFocus.Program; fullscreen = true },
+                                )
+                            }
+                            Box(
+                                Modifier
+                                    .width(1.dp)
+                                    .fillMaxHeight()
+                                    .background(MaterialTheme.colorScheme.outlineVariant),
+                            )
+                            ChannelBrowser(
+                                state = state,
+                                palette = themePalette(),
+                                onBrowseGroup = actions.browseGroup,
+                                onSelectChannel = actions.selectChannel,
+                                onToggleFavorite = actions.toggleFavorite,
+                                modifier = Modifier
+                                    .width(tvBrowserWidth)
+                                    .fillMaxHeight(),
+                                railWidth = tvGroupWidth,
+                                bottomPadding = com.github.tvbox.osc.mobile.ui.adaptive.bottomNavClearance(24.dp),
+                                tvFocus = true,
+                                // 频道左键到分组、分组左键到左栏小窗信息行（可上下进节目单），
+                                // 在信息行确认/左键才全屏，不再左键直接全屏
+                                leftFocus = previewFocus,
+                                channelFocus = channelFocus,
+                                onChannelFocusChanged = onChannelFocusChanged,
+                            )
+                        }
+                    } else if (split) {
                         Row(Modifier.fillMaxSize().then(pagePadding)) {
                             Column(
                                 Modifier
@@ -419,7 +712,7 @@ fun LiveScreen(
                                 Modifier
                                     .width(1.dp)
                                     .fillMaxHeight()
-                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                                    .background(MaterialTheme.colorScheme.outlineVariant),
                             )
                             browser(Modifier.weight(1f).fillMaxHeight())
                         }
@@ -441,15 +734,21 @@ fun LiveScreen(
                 fullscreen = immersive,
                 pip = pip,
                 actions = actions,
-                onOpenCast = { showCast = true },
                 modifier = when {
                     immersive -> Modifier.fillMaxSize()
+                    tvThree -> Modifier
+                        .padding(
+                            start = startInset + 12.dp,
+                            top = layoutStatusTop + tvHeaderHeight,
+                        )
+                        .width(tvPreviewWidth - 22.dp)
+                        .aspectRatio(16f / 9f)
                     split -> Modifier
-                        .padding(start = startInset, top = statusTop)
+                        .padding(start = startInset, top = layoutStatusTop)
                         .width(leftWidth)
                         .aspectRatio(16f / 9f)
                     else -> Modifier
-                        .padding(start = startInset, top = statusTop, end = endInset)
+                        .padding(start = startInset, top = layoutStatusTop, end = endInset)
                         .fillMaxWidth()
                         .aspectRatio(16f / 9f)
                 },
@@ -481,19 +780,6 @@ fun LiveScreen(
             settings = { settingsContent(themePalette()) },
         )
     }
-    // 投屏面板：与点播统一用 PlayerPanel 外壳（竖屏底部升起 / 横屏右侧抽屉），
-    // 渲染在页面顶层而非播放器容器里，非全屏也是整屏浮层，不会缩在播放器内部
-    if (showCast) {
-        com.github.tvbox.osc.mobile.ui.player.PlayerPanel(
-            title = "投屏",
-            onDismiss = { showCast = false },
-        ) {
-            com.github.tvbox.osc.mobile.ui.player.CastSheetContent(
-                title = state.channel?.name.orEmpty().ifBlank { "直播" },
-                videoProvider = { player.castVideo(state.channel?.name.orEmpty()) },
-            )
-        }
-    }
     unlockGroup?.let { index ->
         PasswordDialog(
             groupName = state.groups.getOrNull(index)?.name.orEmpty(),
@@ -515,7 +801,8 @@ private val NAV_CLEARANCE = 112.dp
 
 /**
  * 播放器下的一行频道信息：台标 + 频道名 + 当前节目，右侧线路 / 设置；
- * 底边细线是当前节目的播出进度。点整行切到节目单。
+ * 底边细线是当前节目的播出进度。非三栏点整行切到节目单；
+ * TV 三栏它是左栏焦点落点：确认全屏、左键全屏、下键进节目单、右键回频道。
  */
 @Composable
 private fun ChannelStrip(
@@ -525,22 +812,41 @@ private fun ChannelStrip(
     onSettings: () -> Unit,
     onPrograms: () -> Unit,
     onResumeLive: () -> Unit,
+    previewFocus: FocusRequester? = null,
+    onPreviewFocusChanged: ((Boolean) -> Unit)? = null,
+    onPreviewLeftExit: (() -> Unit)? = null,
+    previewRightFocus: FocusRequester? = null,
+    previewDownTrap: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     val channel = state.channel
     val replay = state.replay
     val program = replay ?: state.currentProgram()
-    var now by remember { mutableStateOf(java.util.Date()) }
-    LaunchedEffect(program) {
-        while (true) {
-            now = java.util.Date()
-            delay(30_000)
-        }
-    }
-    Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer)) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(scheme.surfaceContainer)
+            .then(
+                // 焦点在本行或行内线路/设置钮时左键都全屏（与节目单区左键出口一致）
+                if (onPreviewLeftExit != null) Modifier.onPreviewKeyEvent { e ->
+                    if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft) {
+                        onPreviewLeftExit(); true
+                    } else false
+                } else Modifier,
+            ),
+    ) {
         Row(
             Modifier
                 .fillMaxWidth()
+                .then(previewFocus?.let { Modifier.focusRequester(it) } ?: Modifier)
+                .onFocusChanged { onPreviewFocusChanged?.invoke(it.isFocused) }
+                .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp)
+                .then(
+                    if (previewFocus != null) Modifier.focusProperties {
+                        if (previewRightFocus != null) right = previewRightFocus
+                        if (previewDownTrap) down = previewFocus
+                    } else Modifier,
+                )
                 .clickable(onClick = onPrograms)
                 .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -584,17 +890,35 @@ private fun ChannelStrip(
                 StripChip("线路 ${state.playLine + 1}/${state.lineCount}", Icons.AutoMirrored.Rounded.AltRoute, onClick = onLines)
             }
             Box(
-                Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onSettings),
+                Modifier
+                    .size(40.dp)
+                    .tvFocusHighlight(CircleShape, scaleAmount = 1f, outlineInset = 2.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onSettings),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Rounded.Tune, "播放设置", tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
             }
         }
-        val progress = if (replay == null) program?.progress(now) else null
-        Box(Modifier.fillMaxWidth().height(2.dp).background(scheme.outlineVariant.copy(alpha = 0.5f))) {
-            if (progress != null) {
-                Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(scheme.primary))
-            }
+        // 30s 时钟隔离在进度条小组件里：原 now 在 ChannelStrip 顶层，每30s整行重组
+        StripProgress(program = if (replay == null) program else null)
+    }
+}
+
+@Composable
+private fun StripProgress(program: com.github.tvbox.osc.mobile.data.live.LiveEpgProgram?) {
+    val scheme = MaterialTheme.colorScheme
+    var now by remember { mutableStateOf(java.util.Date()) }
+    LaunchedEffect(program) {
+        while (true) {
+            now = java.util.Date()
+            delay(30_000)
+        }
+    }
+    val progress = program?.progress(now)
+    Box(Modifier.fillMaxWidth().height(2.dp).background(scheme.outlineVariant)) {
+        if (progress != null) {
+            Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(scheme.primary))
         }
     }
 }
@@ -605,8 +929,9 @@ private fun StripChip(label: String, icon: ImageVector, highlighted: Boolean = f
     val color = if (highlighted) scheme.primary else scheme.onSurface
     Row(
         Modifier
+            .tvFocusHighlight(RoundedCornerShape(999.dp), scaleAmount = 1f, outlineInset = 2.dp)
             .clip(RoundedCornerShape(999.dp))
-            .background(if (highlighted) scheme.primary.copy(alpha = 0.12f) else scheme.surfaceVariant.copy(alpha = 0.8f))
+            .background(if (highlighted) scheme.primary.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.10f))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -644,6 +969,7 @@ private fun BrowserPanel(
             Row(
                 Modifier
                     .widthIn(max = 150.dp)
+                    .tvFocusHighlight(RoundedCornerShape(999.dp), scaleAmount = 1f, outlineInset = 2.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .clickable(onClick = onConfigs)
                     .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
@@ -674,7 +1000,7 @@ private fun BrowserPanel(
         }
         AnimatedContent(
             targetState = page,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            transitionSpec = { androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None },
             label = "livePage",
             modifier = Modifier.weight(1f),
         ) { p ->
@@ -690,9 +1016,12 @@ private fun BrowserPanel(
                 )
             } else {
                 ProgramList(
-                    state = state,
+                    programs = state.programs,
+                    epgLoading = state.epgLoading,
+                    epgDay = state.epgDay,
+                    replay = state.replay,
+                    supportsCatchup = state.supportsCatchup,
                     palette = palette,
-                    replayReason = actions.replayReason,
                     onReplay = actions.replay,
                     onResumeLive = actions.resumeLive,
                     onSelectDay = actions.selectEpgDay,
@@ -706,7 +1035,14 @@ private fun BrowserPanel(
 
 @Composable
 private fun PanelIcon(icon: ImageVector, desc: String, onClick: () -> Unit) {
-    Box(Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier
+            .size(38.dp)
+            .tvFocusHighlight(CircleShape, scaleAmount = 1f, outlineInset = 2.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
         Icon(icon, desc, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
     }
 }
@@ -714,10 +1050,11 @@ private fun PanelIcon(icon: ImageVector, desc: String, onClick: () -> Unit) {
 @Composable
 private fun SegmentTab(label: String, selected: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val width by animateDpAsState(if (selected) 16.dp else 0.dp, label = "seg")
-    val color by animateColorAsState(if (selected) scheme.onSurface else scheme.onSurfaceVariant, label = "segc")
+    val width = if (selected) 16.dp else 0.dp
+    val color = if (selected) scheme.onSurface else scheme.onSurfaceVariant
     Column(
         Modifier
+            .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 5.dp),
@@ -742,13 +1079,33 @@ private fun EmptyState(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    // TV 空状态：主按钮统一白焦点（不再青底），可见时落焦；
+    // 上键直达导航「直播」——按钮居中，几何搜索按中心距会落到「历史」
+    val actionFocus = remember { FocusRequester() }
+    val pageVisible = com.github.tvbox.osc.mobile.ui.LocalPageVisible.current
+    var wasVisible by remember { mutableStateOf(pageVisible) }
+    LaunchedEffect(pageVisible) {
+        // 只在从隐藏变可见时落焦（切 tab 回来/直播源配置返回），首次进页靠导航下键几何落点
+        val returning = pageVisible && !wasVisible
+        wasVisible = pageVisible
+        if (!returning || !isTvUi()) return@LaunchedEffect
+        delay(150)
+        if (com.github.tvbox.osc.mobile.ui.navigation.hasPendingTvNavFocus()) return@LaunchedEffect
+        runCatching { actionFocus.requestFocus() }
+    }
+    val upToNav = Modifier.onPreviewKeyEvent { event ->
+        if (isTvUi() && event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+            com.github.tvbox.osc.mobile.ui.navigation.requestTvNavFocusNow("channel")
+            true
+        } else false
+    }
     Column(
         modifier.fillMaxSize().padding(horizontal = 32.dp).padding(bottom = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Box(
-            Modifier.size(76.dp).clip(RoundedCornerShape(24.dp)).background(scheme.primaryContainer.copy(alpha = 0.55f)),
+            Modifier.size(76.dp).clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(icon, null, tint = scheme.primary, modifier = Modifier.size(36.dp))
@@ -758,26 +1115,11 @@ private fun EmptyState(
         Spacer(Modifier.height(8.dp))
         Text(subtitle, color = scheme.onSurfaceVariant, fontSize = 13.sp, textAlign = TextAlign.Center, lineHeight = 19.sp)
         Spacer(Modifier.height(22.dp))
-        Text(
-            action,
-            color = scheme.onPrimary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(scheme.primary)
-                .clickable(onClick = onAction)
-                .padding(horizontal = 28.dp, vertical = 11.dp),
-        )
+        TvWhitePillButton(action, onAction, Modifier.focusRequester(actionFocus).then(upToNav))
         if (secondary != null) {
             Spacer(Modifier.height(10.dp))
-            Text(
-                secondary.first,
-                color = scheme.primary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable(onClick = secondary.second).padding(horizontal = 16.dp, vertical = 8.dp),
-            )
+            // 次按钮上键先回主按钮（几何），不能也直达导航跳过主按钮
+            TvWhitePillButton(secondary.first, secondary.second)
         }
     }
 }
@@ -854,26 +1196,58 @@ private fun LiveBottomSheet(
     val maxHeight = com.github.tvbox.osc.mobile.ui.adaptive.adaptiveSheetHeight(0.72f)
     BaseThemeOverlay {
         val scheme = MaterialTheme.colorScheme
+        val tvFrosted = panelTvFocusEnabled()
+        val frosted = rememberTvFrostedPalette()
+        val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
-            containerColor = scheme.surface,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            containerColor = if (tvFrosted) Color.Transparent else scheme.surface,
+            contentColor = if (tvFrosted) frosted.label else scheme.onSurface,
+            shape = sheetShape,
+            dragHandle = if (tvFrosted) {
+                {}
+            } else {
+                { androidx.compose.material3.BottomSheetDefaults.DragHandle() }
+            },
         ) {
-            Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).navigationBarsPadding()) {
+          TvFrostedTheme(frosted, enabled = tvFrosted) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = maxHeight)
+                    .then(if (tvFrosted) Modifier.tvFrostedGlass(sheetShape, frosted) else Modifier)
+                    .navigationBarsPadding(),
+            ) {
+                if (tvFrosted) {
+                    Box(
+                        Modifier.align(Alignment.CenterHorizontally)
+                            .padding(top = 10.dp, bottom = 6.dp).size(width = 42.dp, height = 5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(frosted.secondary.copy(alpha = 0.35f)),
+                    )
+                }
                 when (sheet) {
                     LiveSheet.Lines -> {
                         SheetTitle("切换线路", state.channel?.name.orEmpty())
-                        LineList(state, themePalette(), onSelectLine, Modifier.fillMaxWidth())
+                        // 打开落当前线路行 + 白框；原来没传 tvFocus，遥控进弹层无可见焦点
+                        val lineFocus = remember { FocusRequester() }
+                        LaunchedEffect(Unit) { delay(120); runCatching { lineFocus.requestFocus() } }
+                        LineList(state, themePalette(), onSelectLine, Modifier.fillMaxWidth(), tvFocus = true, targetFocus = lineFocus)
                     }
                     LiveSheet.Settings -> {
                         SheetTitle("播放设置", state.channel?.name.orEmpty())
-                        Column(Modifier.verticalScroll(rememberScrollState())) { settings() }
+                        val settingsFocus = remember { FocusRequester() }
+                        LaunchedEffect(Unit) { delay(120); runCatching { settingsFocus.requestFocus() } }
+                        Column(
+                            Modifier.focusRequester(settingsFocus).focusGroup()
+                                .focusProperties { canFocus = false }
+                                .verticalScroll(rememberScrollState()),
+                        ) { settings() }
                     }
                     LiveSheet.Configs -> ConfigSwitcher(state, onSelectConfig, onSelectVariant, onManage)
                     LiveSheet.None -> Unit
                 }
             }
+          }
         }
     }
 }
@@ -903,8 +1277,11 @@ private fun ConfigSwitcher(
     val scheme = MaterialTheme.colorScheme
     val configs by LiveConfigStore.configs.collectAsStateWithLifecycle()
     val currentId by LiveConfigStore.currentId.collectAsStateWithLifecycle()
+    // 打开落当前直播源行（有子配置先落当前子配置），关弹层靠行上的焦点登记原位恢复
+    val currentFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(120); runCatching { currentFocus.requestFocus() } }
     SheetTitle("切换直播源", "当前：${state.configName}") {
-        TextButton(onClick = onManage) {
+        TextButton(onClick = onManage, modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp))) {
             Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(4.dp))
             Text("管理")
@@ -922,6 +1299,7 @@ private fun ConfigSwitcher(
                     subtitle = "lives[$i]",
                     current = i == state.variantIndex,
                     pending = false,
+                    focusRequester = if (i == state.variantIndex) currentFocus else null,
                     onClick = { onSelectVariant(i) },
                 )
             }
@@ -943,6 +1321,7 @@ private fun ConfigSwitcher(
                 subtitle = "${entry.sourceTag} · ${entry.formatTag}",
                 current = entry.id == currentId,
                 pending = state.loading && entry.id == state.pendingConfigId,
+                focusRequester = if (entry.id == currentId && state.variants.size <= 1) currentFocus else null,
                 onClick = { onSelectConfig(entry.id) },
             )
         }
@@ -950,6 +1329,7 @@ private fun ConfigSwitcher(
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .tvFocusHighlight(RoundedCornerShape(14.dp), scaleAmount = 1f, outlineInset = 2.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .border(1.dp, scheme.outlineVariant, RoundedCornerShape(14.dp))
                     .clickable(onClick = onManage)
@@ -973,14 +1353,17 @@ private fun ConfigRow(
     subtitle: String,
     current: Boolean,
     pending: Boolean,
+    focusRequester: FocusRequester? = null,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier
             .fillMaxWidth()
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .tvFocusHighlight(RoundedCornerShape(14.dp), scaleAmount = 1f, outlineInset = 2.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(if (current) scheme.primary.copy(alpha = 0.10f) else scheme.surfaceVariant.copy(alpha = 0.5f))
+            .background(if (current) scheme.primary.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.10f))
             .then(if (current) Modifier.border(1.dp, scheme.primary.copy(alpha = 0.5f), RoundedCornerShape(14.dp)) else Modifier)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1011,12 +1394,18 @@ private fun ConfigRow(
 private fun PasswordDialog(groupName: String, onDismiss: () -> Unit, onConfirm: (String) -> Boolean) {
     var value by remember { mutableStateOf("") }
     var wrong by remember { mutableStateOf(false) }
+    val fieldFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(120); runCatching { fieldFocus.requestFocus() } }
     BaseThemeOverlay {
         val scheme = MaterialTheme.colorScheme
+        val tvFrosted = panelTvFocusEnabled()
+        val frosted = rememberTvFrostedPalette()
+        TvFrostedTheme(frosted, enabled = tvFrosted) {
         AlertDialog(
             onDismissRequest = onDismiss,
-            containerColor = scheme.surface,
-            title = { Text("解锁 $groupName", color = scheme.onSurface) },
+            modifier = if (tvFrosted) Modifier.tvFrostedGlass(RoundedCornerShape(26.dp), frosted) else Modifier,
+            containerColor = if (tvFrosted) Color.Transparent else scheme.surface,
+            title = { Text("解锁 $groupName", color = if (tvFrosted) frosted.label else scheme.onSurface) },
             text = {
                 OutlinedTextField(
                     value = value,
@@ -1029,13 +1418,14 @@ private fun PasswordDialog(groupName: String, onDismiss: () -> Unit, onConfirm: 
                     label = { Text("分组密码") },
                     supportingText = if (wrong) ({ Text("密码不正确") }) else null,
                     visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus).tvHasFocusRing(RoundedCornerShape(12.dp)),
                 )
             },
             confirmButton = {
-                TextButton(onClick = { if (!onConfirm(value)) wrong = true }) { Text("解锁") }
+                TextButton(onClick = { if (!onConfirm(value)) wrong = true }, modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp))) { Text("解锁") }
             },
-            dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+            dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp))) { Text("取消") } },
         )
+        }
     }
 }

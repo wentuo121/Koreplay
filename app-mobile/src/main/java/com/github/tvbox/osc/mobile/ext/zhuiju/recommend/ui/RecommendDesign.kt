@@ -53,7 +53,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -77,16 +76,21 @@ import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.RecommendItem
 import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfDef
 import com.github.tvbox.osc.mobile.tmdb.TmdbArtwork
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModelFade
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.tvFocusMemoryRegister
 import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
 import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
 import com.github.tvbox.osc.mobile.ui.wallpaper.LocalWallpaperBaseScheme
 import com.github.tvbox.osc.mobile.ui.theme.isDark
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import java.util.Locale
+import com.github.tvbox.osc.mobile.ui.component.tvImageFocusRing
+import androidx.compose.ui.focus.onFocusChanged
 
 /**
  * 原生双主题自适应影院画廊设计系统（跟随 Koreplay 浅色 / 深色主题）：
@@ -144,7 +148,8 @@ internal fun PrismThemeScope(content: @Composable () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val wallpaper = LocalWallpaperBaseScheme.current != null
     val portraitWallpaper = wallpaper && !windowLayout().landscape
-    val dark = if (wallpaper) scheme.onSurface.luminance() > 0.5f else LocalThemeConfig.current.isDark()
+    // 流畅版实心深底：TV 强制深色配色，否则浅色主题下标题黑字压深底看不清（Koh 真机反馈）
+    val dark = isTvUi() || if (wallpaper) scheme.onSurface.luminance() > 0.5f else LocalThemeConfig.current.isDark()
     val palette = remember(wallpaper, portraitWallpaper, dark, scheme) {
         val base = if (dark) {
             PrismColors(
@@ -210,9 +215,22 @@ internal data class PrismAtmosphere(
     val secondaryGlow: Color,
 )
 
+/** 全局无阴影（Koh 强制）：推荐页卡片只白框圈图，tvShadow 恒为直通，不再挂投影层。
+ *  保留签名免得十几处调用点大改；参数仅为兼容旧调用，不参与绘制。 */
+@Suppress("UNUSED_PARAMETER")
+internal fun Modifier.tvShadow(
+    elevation: Dp,
+    shape: Shape,
+    ambientColor: Color = Color.Black,
+    spotColor: Color = Color.Black,
+): Modifier = this
+
 @Composable
 internal fun rememberPrismAtmosphere(artUrl: String?): PrismAtmosphere {
     val c = Prism.colors
+    // 流畅版 TV：静态氛围。原实现每换一张轮播图就取色（解码+算色板）再用 750ms
+    // 动画整屏渐变底色+光晕，轮播自动轮换时等于周期性整屏重绘，疯狂掉帧主因之一。
+    if (isTvUi()) return PrismAtmosphere(deepCanvas = c.canvas, primaryGlow = Color.Transparent, secondaryGlow = Color.Transparent)
     val ctx = LocalContext.current
     var rawPrimary by remember { mutableStateOf(Color(0xFF3B66D6)) }
     var rawSecondary by remember { mutableStateOf(Color(0xFF7B5AC8)) }
@@ -237,6 +255,11 @@ internal fun rememberPrismAtmosphere(artUrl: String?): PrismAtmosphere {
 internal fun EmbyAmbientBackdrop(atmosphere: PrismAtmosphere, modifier: Modifier = Modifier) {
     val c = Prism.colors
     if (c.wallpaper) return
+    if (isTvUi()) {
+        // 流畅版 TV：静态纯色底，不画全屏渐变+径向光晕
+        Box(modifier.fillMaxSize().background(c.canvas))
+        return
+    }
     Canvas(modifier.fillMaxSize()) {
         drawRect(
             Brush.verticalGradient(
@@ -259,6 +282,8 @@ internal fun EmbyAmbientBackdrop(atmosphere: PrismAtmosphere, modifier: Modifier
 }
 
 internal fun Modifier.prismPressScale(pressedScale: Float = 0.968f): Modifier = composed {
+    // 流畅版 TV：遥控没有按压缩放，每卡挂 interaction+spring 纯属重组负担，直接透传
+    if (isTvUi()) return@composed this
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -304,7 +329,7 @@ internal fun PrismGlassCircleButton(
     val fallbackBg = if (darkSurface) Color(0x7A12141E) else Color(0xE8FFFFFF)
     val borderColor = if (darkSurface) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.08f)
 
-    val bgMod = if (hazeState != null && Build.VERSION.SDK_INT >= 31) {
+    val bgMod = if (hazeState != null && !isTvUi() && Build.VERSION.SDK_INT >= 31) { // 流畅版 TV 关 haze 实时模糊，走实心底
         Modifier.hazeBlur(
             input = HazeInput.Backdrop(hazeState),
             style = HazeBlurStyle {
@@ -317,12 +342,13 @@ internal fun PrismGlassCircleButton(
     }
     Box(
         modifier = modifier
+            .tvFocusHighlight(CircleShape, scaleAmount = 1f)
             .size(size)
-            .shadow(if (darkSurface) 0.dp else 6.dp, CircleShape, spotColor = c.shadowSpot)
+            .tvShadow(if (darkSurface) 0.dp else 6.dp, CircleShape, spotColor = c.shadowSpot)
             .clip(CircleShape)
             .then(bgMod)
             .border(0.65.dp, borderColor, CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(interactionSource = null, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
         content = content,
     )
@@ -368,8 +394,9 @@ internal fun EmbySectionHeader(
         if (onMore != null) {
             Row(
                 modifier = Modifier
+                    .tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f)
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onMore)
+                    .clickable(interactionSource = null, indication = null, onClick = onMore)
                     .padding(horizontal = 6.dp, vertical = if (windowLayout().landscape) 4.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -407,23 +434,26 @@ internal fun EmbyLogoBackdropCard(
     var logoFailed by remember(item.id, logo) { mutableStateOf(false) }
     val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
 
+    var focused by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
             .width(width)
             .prismPressScale()
-            .clickable(onClick = onClick),
+            .tvFocusMemoryRegister()
+            .onFocusChanged { focused = it.hasFocus }
+            .clickable(interactionSource = null, indication = null, onClick = onClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .shadow(if (c.isDark) 10.dp else 12.dp, shape, ambientColor = c.shadowSpot, spotColor = c.shadowSpot)
+                .tvImageFocusRing(shape, focused) // 焦点框只包图，标题在框外
+                .tvShadow(if (c.isDark) 10.dp else 12.dp, shape, ambientColor = c.shadowSpot, spotColor = c.shadowSpot)
                 .clip(shape)
                 .background(c.surfaceAlt)
-                .border(0.6.dp, c.hairline, shape),
         ) {
             AsyncImage(
-                model = rememberPicModelFade(art),
+                model = rememberPicModelFade(art, 640),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
@@ -448,7 +478,7 @@ internal fun EmbyLogoBackdropCard(
             ) {
                 if (logo.isNotEmpty() && !logoFailed) {
                     AsyncImage(
-                        model = rememberPicModelFade(logo),
+                        model = rememberPicModelFade(logo, 400),
                         contentDescription = item.title,
                         contentScale = ContentScale.Fit,
                         alignment = Alignment.BottomStart,
@@ -514,23 +544,26 @@ internal fun EmbyPurePosterCard(
     val shape = RoundedCornerShape(13.dp)
     val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
 
+    var focused by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
             .width(width)
             .prismPressScale()
-            .clickable(onClick = onClick),
+            .tvFocusMemoryRegister()
+            .onFocusChanged { focused = it.hasFocus }
+            .clickable(interactionSource = null, indication = null, onClick = onClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .shadow(if (c.isDark) 8.dp else 10.dp, shape, ambientColor = c.shadowSpot, spotColor = c.shadowSpot)
+                .tvImageFocusRing(shape, focused)
+                .tvShadow(if (c.isDark) 8.dp else 10.dp, shape, ambientColor = c.shadowSpot, spotColor = c.shadowSpot)
                 .clip(shape)
                 .background(c.surfaceAlt)
-                .border(0.55.dp, c.hairline, shape),
         ) {
             AsyncImage(
-                model = rememberPicModelFade(item.fullPosterPath.ifEmpty { item.fullBackdropPath }),
+                model = rememberPicModelFade(item.fullPosterPath.ifEmpty { item.fullBackdropPath }, 480),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -576,23 +609,26 @@ internal fun EmbyStoryStillCard(
     val score = item.doubanRating?.takeIf { it > 0 } ?: item.rating?.takeIf { it > 0 }
     val isDouban = item.doubanRating != null && item.doubanRating > 0
 
+    var focused by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
             .width(width)
             .prismPressScale()
-            .clickable(onClick = onClick),
+            .tvFocusMemoryRegister()
+            .onFocusChanged { focused = it.hasFocus }
+            .clickable(interactionSource = null, indication = null, onClick = onClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .shadow(if (c.isDark) 6.dp else 10.dp, shape, ambientColor = c.shadowSpot, spotColor = c.shadowSpot)
+                .tvImageFocusRing(shape, focused)
+                .tvShadow(if (c.isDark) 6.dp else 10.dp, shape, ambientColor = c.shadowSpot, spotColor = c.shadowSpot)
                 .clip(shape)
                 .background(c.surfaceAlt)
-                .border(0.55.dp, c.hairline, shape),
         ) {
             AsyncImage(
-                model = rememberPicModelFade(art),
+                model = rememberPicModelFade(art, 640),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
@@ -661,16 +697,19 @@ internal fun FanSpreadDeckCard(
         Brush.verticalGradient(0f to softTop, 0.62f to Color.White, 1f to Color(0xFFFAFBFD))
     }
 
+    var focused by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
             .width(if (tabletLandscape) 224.dp else 204.dp)
             .height(if (tabletLandscape) 236.dp else 216.dp)
             .prismPressScale()
-            .shadow(if (c.isDark) 6.dp else 12.dp, shape, ambientColor = accent.copy(alpha = 0.18f), spotColor = c.shadowSpot)
+            .tvShadow(if (c.isDark) 6.dp else 12.dp, shape, ambientColor = accent.copy(alpha = 0.18f), spotColor = c.shadowSpot)
             .clip(shape)
             .background(bgBrush)
             .prismBorder(shape, accent, 0.75.dp)
-            .clickable(onClick = onClick),
+            .tvFocusMemoryRegister()
+            .onFocusChanged { focused = it.hasFocus }
+            .clickable(interactionSource = null, indication = null, onClick = onClick),
     ) {
         Canvas(Modifier.fillMaxSize()) {
             drawCircle(
@@ -694,7 +733,8 @@ internal fun FanSpreadDeckCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (tabletLandscape) 126.dp else 114.dp),
+                    .height(if (tabletLandscape) 126.dp else 114.dp)
+                    .tvImageFocusRing(RoundedCornerShape(12.dp), focused),
                 contentAlignment = Alignment.Center,
             ) {
                 if (top3.size >= 2) {
@@ -788,7 +828,7 @@ private fun FanMiniPoster(
         modifier = modifier
             .width(width)
             .height(height)
-            .shadow(if (elevated) 14.dp else 6.dp, shape, ambientColor = accent.copy(alpha = 0.25f), spotColor = c.shadowSpot)
+            .tvShadow(if (elevated) 14.dp else 6.dp, shape, ambientColor = accent.copy(alpha = 0.25f), spotColor = c.shadowSpot)
             .clip(shape)
             .background(c.surfaceAlt)
             .border(
@@ -798,7 +838,7 @@ private fun FanMiniPoster(
             ),
     ) {
         AsyncImage(
-            model = rememberPicModelFade(url),
+            model = rememberPicModelFade(url, 256),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
@@ -825,15 +865,16 @@ internal fun PrismStudioTile(
             .width(if (tabletLandscape) 180.dp else 156.dp)
             .height(if (tabletLandscape) 96.dp else 84.dp)
             .prismPressScale()
-            .shadow(if (c.isDark) 6.dp else 10.dp, shape, ambientColor = accent.copy(alpha = 0.24f), spotColor = c.shadowSpot)
+            .tvShadow(if (c.isDark) 6.dp else 10.dp, shape, ambientColor = accent.copy(alpha = 0.24f), spotColor = c.shadowSpot)
             .clip(shape)
             .background(tint)
             .border(0.7.dp, accent.copy(alpha = 0.34f), shape)
-            .clickable(onClick = onClick),
+            .tvFocusHighlight(shape, scaleAmount = 1f) // 流畅版 TV 焦点只描边不缩放
+            .clickable(interactionSource = null, indication = null, onClick = onClick),
     ) {
         if (!backdropUrl.isNullOrBlank()) {
             AsyncImage(
-                model = rememberPicModelFade(backdropUrl),
+                model = rememberPicModelFade(backdropUrl, 384),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
@@ -899,15 +940,16 @@ internal fun CompanyUniverseCard(
             .width(if (tabletLandscape) 212.dp else 184.dp)
             .height(if (tabletLandscape) 116.dp else 102.dp)
             .prismPressScale()
-            .shadow(if (c.isDark) 8.dp else 12.dp, shape, ambientColor = accent.copy(alpha = 0.28f), spotColor = c.shadowSpot)
+            .tvShadow(if (c.isDark) 8.dp else 12.dp, shape, ambientColor = accent.copy(alpha = 0.28f), spotColor = c.shadowSpot)
             .clip(shape)
             .background(tint)
             .border(0.75.dp, accent.copy(alpha = 0.38f), shape)
-            .clickable(onClick = onClick),
+            .tvFocusHighlight(shape, scaleAmount = 1f) // 流畅版 TV 焦点只描边不缩放
+            .clickable(interactionSource = null, indication = null, onClick = onClick),
     ) {
         if (!backdropUrl.isNullOrBlank()) {
             AsyncImage(
-                model = rememberPicModelFade(backdropUrl),
+                model = rememberPicModelFade(backdropUrl, 384),
                 contentDescription = entry.name,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
@@ -1001,14 +1043,15 @@ internal fun ImaxGlassTicketCard(
             .then(if (width != Dp.Unspecified) Modifier.width(width) else Modifier.fillMaxWidth())
             .aspectRatio(0.68f)
             .prismPressScale()
-            .shadow(if (c.isDark) 6.dp else 10.dp, shape, spotColor = c.shadowSpot)
+            .tvShadow(if (c.isDark) 6.dp else 10.dp, shape, spotColor = c.shadowSpot)
             .clip(shape)
             .background(c.surfaceAlt)
             .prismBorder(shape, accent, 0.65.dp)
-            .clickable(onClick = onClick),
+            .tvFocusHighlight(shape, scaleAmount = 1f) // 流畅版 TV 焦点只描边不缩放
+            .clickable(interactionSource = null, indication = null, onClick = onClick),
     ) {
         AsyncImage(
-            model = rememberPicModelFade(item.fullPosterPath.ifEmpty { item.fullBackdropPath }),
+            model = rememberPicModelFade(item.fullPosterPath.ifEmpty { item.fullBackdropPath }, 480),
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
@@ -1104,6 +1147,11 @@ internal fun ScoreCapsule(
 @Composable
 internal fun PrismShimmer(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(14.dp)) {
     val c = Prism.colors
+    if (isTvUi()) {
+        // 流畅版 TV：加载占位静态色块，不跑无限 shimmer 动画（多占位同屏时每帧整屏重画）
+        Box(modifier.clip(shape).background(if (c.isDark) Color(0xFF171922) else Color(0xFFE7EBF2)))
+        return
+    }
     val t = rememberInfiniteTransition(label = "prismShimmer")
     val x by t.animateFloat(
         initialValue = -400f,
@@ -1145,16 +1193,17 @@ internal fun PortraitBrandCard(
         modifier = modifier
             .height(if (company) 112.dp else 104.dp)
             .prismPressScale(0.98f)
-            .shadow(if (c.isDark) 3.dp else 5.dp, shape, spotColor = c.shadowSpot)
+            .tvShadow(if (c.isDark) 3.dp else 5.dp, shape, spotColor = c.shadowSpot)
             .clip(shape)
             .background(if (company) tint else c.surface)
             .border(0.6.dp, if (company) Color.White.copy(alpha = .13f) else c.hairline, shape)
-            .clickable(onClick = onClick),
+            .tvFocusHighlight(shape, scaleAmount = 1f) // 流畅版 TV 焦点只描边不缩放
+            .clickable(interactionSource = null, indication = null, onClick = onClick),
     ) {
         Box(Modifier.fillMaxSize()) {
             if (company && !backdropUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = rememberPicModelFade(backdropUrl),
+                    model = rememberPicModelFade(backdropUrl, 384),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().graphicsLayer { alpha = .38f },

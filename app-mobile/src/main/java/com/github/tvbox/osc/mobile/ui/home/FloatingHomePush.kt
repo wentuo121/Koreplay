@@ -23,7 +23,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -35,6 +34,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.mobile.ui.modern.ModernIcons
 import kotlin.math.roundToInt
 
@@ -66,7 +66,6 @@ internal fun FloatingHomePush(
             modifier = Modifier
                 .absoluteOffset { IntOffset(x.roundToInt(), position.y.roundToInt()) }
                 .size(48.dp, 56.dp)
-                .shadow(4.dp, shape)
                 .clip(shape)
                 .background(MaterialTheme.colorScheme.primaryContainer)
                 .semantics {
@@ -94,6 +93,7 @@ internal fun FloatingHomePush(
                         drag = Offset(next.x.coerceIn(0f, maxX), next.y.coerceIn(0f, maxY))
                     }
                 }
+                .tvFocusHighlight(shape)
                 .clickable(role = Role.Button, onClickLabel = "打开推送", onClick = onPush),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,

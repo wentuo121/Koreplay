@@ -1,10 +1,16 @@
 package com.github.tvbox.osc.mobile.ui.player
 
+import kotlinx.coroutines.launch
+import com.github.tvbox.osc.mobile.ui.component.tvCenteredVerticalMove
+import com.github.tvbox.osc.mobile.ui.component.scrollItemCentered
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +33,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -54,6 +61,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -72,11 +82,13 @@ import com.github.tvbox.osc.mobile.data.EpisodeDisplayMode
 import com.github.tvbox.osc.mobile.data.episodeLabel
 import com.github.tvbox.osc.mobile.data.hasTmdbEpisodeText
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.mobile.ui.modern.ModernIconButton
 import com.github.tvbox.osc.mobile.ui.detail.icon
 import com.orhanobut.hawk.Hawk
 import com.github.tvbox.osc.mobile.data.PlaySource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 
 /**
  * 最长那条集名大概占多宽：网盘那种长文件名据此把格子放宽，别让名字只剩半截。
@@ -101,6 +113,37 @@ internal fun episodePanelColumns(
     val cap = (maxWidth * 0.64f).coerceAtLeast(82.dp)
     val cellMin = (with(density) { widest.toDp() } + extra).coerceIn(82.dp, cap)
     return GridCells.Fixed((maxWidth.value / cellMin.value).toInt().coerceIn(1, pageSize.coerceAtLeast(1)))
+}
+
+/**
+ * 选集面板初始焦点：打开时落当前选中集（无当前集落本页第一集，由调用方选格子挂 requester）。
+ * 只在电视/大屏横屏时抢，落上即停；之后换线路/翻页不再抢。等分页滚动把当前集带进网格再补两次。
+ */
+@Composable
+internal fun rememberEpisodeInitialFocus(hasEpisodes: Boolean): FocusRequester {
+    val requester = remember { FocusRequester() }
+    val tv = panelTvFocusEnabled()
+    var done by remember { mutableStateOf(false) }
+    LaunchedEffect(tv, hasEpisodes) {
+        if (!tv || done || !hasEpisodes) return@LaunchedEffect
+        delay(150)
+        if (runCatching { requester.requestFocus() }.getOrDefault(false)) { done = true; return@LaunchedEffect }
+        delay(250)
+        if (runCatching { requester.requestFocus() }.getOrDefault(false)) { done = true; return@LaunchedEffect }
+        delay(400)
+        if (runCatching { requester.requestFocus() }.getOrDefault(false)) done = true
+    }
+    return requester
+}
+
+/** 富卡片（无 modifier 入参）初始焦点外壳：焦点组把焦点转给卡内可点行，不改布局尺寸。 */
+@Composable
+internal fun EpisodeInitialFocusBox(enabled: Boolean, requester: FocusRequester, content: @Composable () -> Unit) {
+    if (enabled) {
+        Box(Modifier.focusRequester(requester).focusGroup()) { content() }
+    } else {
+        content()
+    }
 }
 
 /**
@@ -168,6 +211,8 @@ internal fun EpisodePanel(
     val page = paging.page
     val pageCount = paging.pageCount
     val pageItems = paging.items
+    val initialFocus = rememberEpisodeInitialFocus(episodes.isNotEmpty())
+    val initialTarget = if (episodeIndex in episodes.indices) episodeIndex else pageItems.firstOrNull()
     BoxWithConstraints(Modifier.fillMaxSize()) {
     // Use the space left below the sheet header; dialog configuration can differ from the host.
     val compactControls = hasSheetHeader && maxHeight < 300.dp
@@ -221,7 +266,7 @@ internal fun EpisodePanel(
                     .fillMaxWidth()
                     .padding(start = 12.dp, end = 12.dp, top = 8.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(scheme.surfaceContainerHighest.copy(alpha = 0.5f))
+                    .background(Color.White.copy(alpha = 0.13f))
                     .padding(horizontal = 4.dp, vertical = 4.dp)
                     .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
@@ -231,6 +276,7 @@ internal fun EpisodePanel(
                     Row(
                         Modifier
                             .padding(end = 8.dp)
+                            .tvFocusHighlight(RoundedCornerShape(14.dp))
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (selected) scheme.primaryContainer else Color.Transparent)
                             .clickable { onSelectSource(index) }
@@ -264,7 +310,7 @@ internal fun EpisodePanel(
                     .fillMaxWidth()
                     .padding(start = 12.dp, end = 12.dp, top = 8.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(scheme.surfaceContainerHighest.copy(alpha = 0.5f))
+                    .background(Color.White.copy(alpha = 0.13f))
                     .padding(horizontal = 4.dp, vertical = 4.dp)
                     .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
@@ -281,6 +327,7 @@ internal fun EpisodePanel(
                     Row(
                         Modifier
                             .padding(end = 8.dp)
+                            .tvFocusHighlight(RoundedCornerShape(14.dp))
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (selected) scheme.primaryContainer else Color.Transparent)
                             .clickable { onSelectQuality(index) }
@@ -305,7 +352,7 @@ internal fun EpisodePanel(
                     .fillMaxWidth()
                     .padding(start = 12.dp, end = 12.dp, top = 8.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(scheme.surfaceContainerHighest.copy(alpha = 0.5f))
+                    .background(Color.White.copy(alpha = 0.13f))
                     .padding(horizontal = 4.dp, vertical = 4.dp)
                     .testTag("episodePanelRangeBar"),
                 state = rememberSelectionRowState(page),
@@ -317,6 +364,7 @@ internal fun EpisodePanel(
                     Box(
                         Modifier
                             .padding(end = 8.dp)
+                            .tvFocusHighlight(RoundedCornerShape(14.dp))
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (selected) scheme.primaryContainer else Color.Transparent)
                             .selectable(selected = selected, onClick = { paging.jumpTo(index * EpisodesPerPage) })
@@ -351,6 +399,28 @@ internal fun EpisodePanel(
             // 有 TMDB 每集元数据 = 富卡片单列；否则自适应网格
             val automaticCards = displayMode == null && (episodeMeta.isNotEmpty() || episodes.any { it.hasVisualMetadata })
             val columns = episodePanelColumns(displayMode, automaticCards, episodes, maxWidth, pageItems.size)
+            // 选集长网格中间焦点：上下键按行先滚目标行到中间再落焦，到底焦点才往下走
+            val cellRequesters = remember(pageItems) { List(pageItems.size) { FocusRequester() } }
+            val gridScope = rememberCoroutineScope()
+            var gridPendingIndex by remember(pageItems) { mutableIntStateOf(-1) }
+            fun moveEpisode(from: Int, delta: Int): Boolean {
+                val cols = (paging.grid.layoutInfo.visibleItemsInfo.maxOfOrNull { it.column + 1 } ?: 1).coerceAtLeast(1)
+                val base = if (gridPendingIndex >= 0) gridPendingIndex else from
+                val target = base + delta * cols
+                // 首行上键放行几何搜索去分段条/线路/工具栏（旧版全吞，工具栏永远够不着）；
+                // 末行下键停住不逃焦
+                if (target !in pageItems.indices) return delta > 0
+                gridPendingIndex = target
+                gridScope.launch {
+                    paging.grid.scrollItemCentered(target)
+                    val req = if (pageItems[target] == initialTarget) initialFocus else cellRequesters[target]
+                    if (!runCatching { req.requestFocus() }.getOrDefault(false)) {
+                        delay(60)
+                        runCatching { req.requestFocus() }
+                    }
+                }
+                return true
+            }
             LazyVerticalGrid(
                 state = paging.grid,
                 columns = columns,
@@ -359,7 +429,7 @@ internal fun EpisodePanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(pageItems, key = { it }) { originalIndex ->
+                itemsIndexed(pageItems, key = { _, it -> it }) { pageIndex, originalIndex ->
                     val episode = episodes[originalIndex]
                     val isCurrent = originalIndex == episodeIndex
                     val meta = episodeMeta.getOrNull(originalIndex)
@@ -369,30 +439,40 @@ internal fun EpisodePanel(
                         val title = if (tmdb) EpisodeDisplayMode.TMDB.episodeLabel(episode, originalIndex, meta)
                             else meta?.episodeNumber?.let { "第${it}集 $sourceTitle" } ?: sourceTitle
                         val still = TmdbApi.getImageUrl(meta?.stillPath, "w300")
-                        RichEpisodeCell(
-                            title = title,
-                            description = if (tmdb) meta?.overview.orEmpty() else episode.displaySubtitle.ifBlank { meta?.overview.orEmpty() },
-                            still = if (tmdb) still else episode.displayImage.ifBlank { still },
-                            meta = meta,
-                            isCurrent = isCurrent,
-                            onClick = {
-                                onPickEpisode(originalIndex)
-                                onDismiss()
-                            },
-                        )
-                        return@items
+                        Box(
+                            Modifier
+                                .focusRequester(if (originalIndex == initialTarget) initialFocus else cellRequesters[pageIndex])
+                                .focusGroup()
+                                .tvCenteredVerticalMove { delta -> moveEpisode(pageIndex, delta) },
+                        ) {
+                            RichEpisodeCell(
+                                title = title,
+                                description = if (tmdb) meta?.overview.orEmpty() else episode.displaySubtitle.ifBlank { meta?.overview.orEmpty() },
+                                still = if (tmdb) still else episode.displayImage.ifBlank { still },
+                                meta = meta,
+                                isCurrent = isCurrent,
+                                onClick = {
+                                    onPickEpisode(originalIndex)
+                                    onDismiss()
+                                },
+                            )
+                        }
+                        return@itemsIndexed
                     }
                     Row(
                         Modifier
                             .height(38.dp)
+                            .focusRequester(if (originalIndex == initialTarget) initialFocus else cellRequesters[pageIndex])
+                            .tvCenteredVerticalMove { delta -> moveEpisode(pageIndex, delta) }
+                            .tvFocusHighlight(RoundedCornerShape(8.dp))
                             .clip(RoundedCornerShape(8.dp))
                             .background(
-                                if (isCurrent) scheme.primary.copy(alpha = 0.10f)
+                                if (isCurrent) Color.White.copy(alpha = 0.10f)
                                 else scheme.surfaceContainerHighest.copy(alpha = 0.35f),
                             )
                             .border(
-                                width = if (isCurrent) 1.5.dp else 0.5.dp,
-                                color = if (isCurrent) scheme.primary else scheme.outlineVariant.copy(alpha = 0.35f),
+                                width = if (isCurrent) 1.dp else 0.5.dp,
+                                color = if (isCurrent) Color.White.copy(alpha = 0.35f) else scheme.outlineVariant.copy(alpha = 0.35f),
                                 shape = RoundedCornerShape(8.dp),
                             )
                             .combinedClickable(
@@ -413,7 +493,7 @@ internal fun EpisodePanel(
                             Icon(
                                 Icons.Rounded.PlayCircle,
                                 contentDescription = null,
-                                tint = scheme.primary,
+                                tint = Color.White,
                                 modifier = Modifier.size(14.dp),
                             )
                             Spacer(Modifier.width(4.dp))
@@ -423,7 +503,7 @@ internal fun EpisodePanel(
                                 ?: com.github.tvbox.osc.mobile.data.EpisodeNumber.label(episode.name, originalIndex),
                             fontSize = 13.sp,
                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isCurrent) scheme.primary else scheme.onSurface,
+                            color = scheme.onSurface,
                             maxLines = 1,
                             softWrap = false,
                             overflow = if (isCurrent) TextOverflow.Clip else TextOverflow.Ellipsis,
@@ -524,7 +604,8 @@ private fun CompactEpisodeOptions(
                     color = scheme.onSurfaceVariant)
             } else {
                 Row(
-                    Modifier.heightIn(min = 30.dp).widthIn(max = 220.dp).clip(RoundedCornerShape(14.dp))
+                    Modifier.heightIn(min = 30.dp).widthIn(max = 220.dp)
+                        .tvFocusHighlight(RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp))
                         .background(if (option.selected) scheme.primaryContainer else Color.Transparent)
                         .selectable(selected = option.selected, onClick = pick)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -548,13 +629,17 @@ private fun CompactEpisodeOptions(
  *  卡片自带实底配色，不吃当前主题——播放器面板里的主题是玻璃半透明的，跟着主题走会糊成一片。 */
 @Composable
 internal fun EpisodeNameCard(label: String, name: String, onDismiss: () -> Unit) {
+    val tvFrosted = panelTvFocusEnabled()
+    val frosted = rememberTvFrostedPalette()
     val cardBg = Color(0xFF23262C)
-    val labelColor = Color(0xFF9AA0AB)
-    val bodyColor = Color(0xFFF3F4F6)
+    val labelColor = if (tvFrosted) frosted.secondary else Color(0xFF9AA0AB)
+    val bodyColor = if (tvFrosted) frosted.label else Color(0xFFF3F4F6)
+    val shape = RoundedCornerShape(if (tvFrosted) 26.dp else 20.dp)
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.6f))
+            .background(if (tvFrosted) frosted.scrim else Color.Black.copy(alpha = 0.6f))
+            .focusProperties { canFocus = false }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -566,8 +651,11 @@ internal fun EpisodeNameCard(label: String, name: String, onDismiss: () -> Unit)
         Column(
             Modifier
                 .widthIn(max = 380.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(cardBg)
+                .then(
+                    if (tvFrosted) Modifier.tvFrostedGlass(shape, frosted)
+                    else Modifier.clip(shape).background(cardBg),
+                )
+                .focusProperties { canFocus = false }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -606,7 +694,7 @@ private fun ToolbarIcon(
     tint: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit,
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.size(32.dp)) {
+    IconButton(onClick = onClick, modifier = Modifier.size(32.dp).tvFocusHighlight(CircleShape)) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
     }
 }
@@ -626,14 +714,15 @@ private fun RichEpisodeCell(
     Row(
         Modifier
             .fillMaxWidth()
+            .tvFocusHighlight(RoundedCornerShape(10.dp))
             .clip(RoundedCornerShape(10.dp))
             .background(
-                if (isCurrent) scheme.primary.copy(alpha = 0.10f)
+                if (isCurrent) Color.White.copy(alpha = 0.10f)
                 else scheme.surfaceContainerHighest.copy(alpha = 0.35f),
             )
             .border(
-                width = if (isCurrent) 1.5.dp else 0.5.dp,
-                color = if (isCurrent) scheme.primary else scheme.outlineVariant.copy(alpha = 0.35f),
+                width = if (isCurrent) 1.dp else 0.5.dp,
+                color = if (isCurrent) Color.White.copy(alpha = 0.35f) else scheme.outlineVariant.copy(alpha = 0.35f),
                 shape = RoundedCornerShape(10.dp),
             )
             .clickable(onClick = onClick)
@@ -669,7 +758,7 @@ private fun RichEpisodeCell(
                 text = title,
                 fontSize = 13.sp,
                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (isCurrent) scheme.primary else scheme.onSurface,
+                color = scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ext.zhuiju.settings
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -155,7 +156,7 @@ private fun TraktGroup(auth: TraktAuthState, sync: TraktSyncStatus, onDisconnect
         "Trakt",
         footer = if (auth is TraktAuthState.Connected) null else "追更和看到哪一集以 Trakt 为准，所有设备保持一致。",
     ) {
-        Column(Modifier.animateContentSize()) {
+        Column(Modifier.then(if (isTvUi()) Modifier else Modifier.animateContentSize())) { // 流畅版 TV 关展开尺寸动画
             AccountHeader(auth, onConnect = { TraktAuth.startBrowserLogin(context) })
             when (auth) {
                 TraktAuthState.Disconnected, is TraktAuthState.Failed -> {

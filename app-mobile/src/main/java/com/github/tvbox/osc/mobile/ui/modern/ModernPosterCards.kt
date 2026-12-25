@@ -29,9 +29,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.VodItem
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.mobile.ui.theme.themedShape
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
+import com.github.tvbox.osc.mobile.ui.component.tvImageFocusRing
 
-/** 海报卡：圆角海报 + 底部渐变里的备注 + 右上年份玻璃角标 + 下方片名 */
+/** 海报卡：圆角海报 + 底部渐变里的备注 + 右上年份玻璃角标 + 下方片名。
+ * TV 焦点框只包海报图，片名/副标题在框外。 */
 @Composable
 fun ModernPosterCard(
     item: VodItem,
@@ -44,13 +52,14 @@ fun ModernPosterCard(
 ) {
     val palette = modernPalette()
     val shape = if (oval) CircleShape else themedShape(ModernTokens.PosterRadius)
-    Column(modifier.modernClick(pressed = 0.965f, onLongClick = onLongClick, onClick = onClick)) {
+    var focused by remember { mutableStateOf(false) }
+    Column(modifier.onFocusChanged { focused = it.hasFocus }.modernClick(pressed = 0.965f, onLongClick = onLongClick, highlight = false, onClick = onClick)) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(ratio)
+                .tvImageFocusRing(shape, focused)
                 .clip(shape)
-                .border(0.6.dp, palette.separator, shape),
         ) {
             ModernPoster(item.pic, item.name, Modifier.fillMaxSize())
             val year = item.yearText.ifBlank { if (item.year > 0) "${item.year}" else "" }
@@ -114,13 +123,14 @@ fun ModernPosterCard(
     }
 }
 
-/** 横向剧照卡：16:9 + 备注浮在左下 + 片名年份 */
+/** 横向剧照卡：16:9 + 备注浮在左下 + 片名年份。焦点框同上，只包剧照图。 */
 @Composable
 fun ModernBannerCard(item: VodItem, modifier: Modifier = Modifier, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     val palette = modernPalette()
     val shape = themedShape(14.dp)
-    Column(modifier.modernClick(pressed = 0.97f, onLongClick = onLongClick, onClick = onClick)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape).border(0.6.dp, palette.separator, shape)) {
+    var focused by remember { mutableStateOf(false) }
+    Column(modifier.onFocusChanged { focused = it.hasFocus }.modernClick(pressed = 0.97f, onLongClick = onLongClick, highlight = false, onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).tvImageFocusRing(shape, focused).clip(shape)) {
             ModernPoster(item.pic, item.name, Modifier.fillMaxSize())
             if (item.note.isNotBlank()) {
                 PosterCornerLabel(stripTags(item.note), Modifier.align(Alignment.TopEnd))

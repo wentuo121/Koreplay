@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.data.live
 
+import androidx.compose.runtime.Immutable
 import com.google.gson.JsonObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -7,7 +8,10 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-/** 频道快照：从 core 的 LiveChannelItem 拷出来的不可变副本，Compose 侧只读它 */
+/** 频道快照：从 core 的 LiveChannelItem 拷出来的不可变副本，Compose 侧只读它。
+ * @Immutable：含 List/Map 的 data class 默认被 Compose 判不稳定，父级一重组整列行全重组；
+ * 这里构造后从不改内部集合，标稳定后行参数不变即可跳过（EPG 到达/开面板不再整列重画）。 */
+@Immutable
 data class LiveChannel(
     val name: String,
     val number: Int,
@@ -22,6 +26,7 @@ data class LiveChannel(
     val numberLabel: String get() = if (number > 0) number.toString().padStart(3, '0') else ""
 }
 
+@Immutable
 data class LiveGroup(
     val name: String,
     val password: String,
@@ -31,6 +36,7 @@ data class LiveGroup(
 }
 
 /** 节目单条目（时间线、回看拼地址共用） */
+@Immutable
 data class LiveEpgProgram(
     val title: String,
     val start: Date,
@@ -66,6 +72,7 @@ data class LiveEpgProgram(
 }
 
 /** 节目单里的一天 */
+@Immutable
 data class LiveEpgDay(
     val key: String,
     val programs: List<LiveEpgProgram>,
@@ -76,7 +83,13 @@ object LiveEpgDays {
     private const val PATTERN = "yyyy-MM-dd"
     private const val DAY_MS = 86_400_000L
 
-    fun key(value: Date): String = format(value, TimeZone.getDefault())
+    /** 分天键：Calendar 拼串，不再每条节目新建 SimpleDateFormat（七天两百条全在主线程分组） */
+    fun key(value: Date): String {
+        val cal = Calendar.getInstance().apply { time = value }
+        return "%04d-%02d-%02d".format(
+            cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH),
+        )
+    }
 
     /** 有节目单的日子，新的在前 */
     fun groups(programs: List<LiveEpgProgram>): List<LiveEpgDay> =
@@ -96,9 +109,6 @@ object LiveEpgDays {
         val day = parse(key) ?: return -1
         return Math.round((dayStart(today) - dayStart(day)).toDouble() / DAY_MS).toInt()
     }
-
-    private fun format(value: Date, zone: TimeZone): String =
-        SimpleDateFormat(PATTERN, Locale.US).apply { timeZone = zone }.format(value)
 
     private fun parse(key: String): Date? = runCatching {
         SimpleDateFormat(PATTERN, Locale.US).apply {

@@ -23,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
@@ -37,6 +36,7 @@ import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.data.DetailInfo
 import com.github.tvbox.osc.mobile.data.DetailTmdbInfo
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.modern.ModernIcons
 import com.github.tvbox.osc.mobile.ui.modern.ModernPoster
@@ -55,6 +55,7 @@ private val PosterH = 142.dp
  */
 @Composable
 internal fun ModernIntroCard(
+    hidePoster: Boolean = false,
     info: DetailInfo,
     tmdb: DetailTmdbInfo?,
     loading: Boolean,
@@ -70,29 +71,33 @@ internal fun ModernIntroCard(
         ?: info.pic.ifEmpty { null }
     val logo = tmdb?.displayLogoPath?.takeIf { it.isNotEmpty() }?.let { TmdbApi.getImageUrl(it, "original") }.orEmpty()
     val remarks = stripHtml(info.remarks)
-    val summaryLines = if (remarks.isNotEmpty()) 2 else 3
+    val summaryLines = if (hidePoster) 4 else if (remarks.isNotEmpty()) 2 else 3
 
     // 左缘与下面「线路」「选集」同一条 16 的页面边距
-    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.Top) {
+    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (hidePoster) 2.dp else 4.dp), verticalAlignment = Alignment.Top) {
         val shape = RoundedCornerShape(14.dp)
-        Box(
+        if (!hidePoster) Box(
             Modifier
                 .size(PosterW, PosterH)
-                .shadow(10.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.3f))
+                // 裁切/焦点框同一圆角 shape，框只包海报（全局无阴影，只白框）
+                .tvFocusHighlight(shape, scaleAmount = 1f)
                 .clip(shape)
                 .border(0.6.dp, palette.separator, shape)
-                .modernClick(pressed = 0.96f, onClick = onShowPoster),
+                .modernClick(pressed = 0.96f, highlight = false, onClick = onShowPoster),
         ) {
             ModernPoster(poster, info.name, Modifier.fillMaxSize())
         }
-        Spacer(Modifier.width(14.dp))
-        // 不定高：大字号下内容自然撑开，不会被裁；最少与海报等高
+        if (!hidePoster) Spacer(Modifier.width(14.dp))
+        // 不定高：大字号下内容自然撑开，不会被裁；有海报时最少与海报等高，
+        // TV 海报在左栏、这里不垫最小高，信息区按内容收紧
         Column(
             Modifier
                 .weight(1f)
-                .heightIn(min = PosterH)
+                .heightIn(min = if (hidePoster) 0.dp else PosterH)
                 .testTag("detailIntroInfo")
-                .modernClick(pressed = 0.985f, onClick = onToggle),
+                // TV hidePoster 时信息区不可聚焦（简介走播放行「简介」钮），
+                // 旧版整卡白框焦点站与播放钮上下互跳、重复入口
+                .then(if (hidePoster) Modifier else Modifier.modernClick(pressed = 0.985f, onClick = onToggle)),
         ) {
             if (logo.isNotEmpty()) {
                 AsyncImage(
@@ -148,6 +153,7 @@ internal fun ModernIntroCard(
             } else {
                 val overview = tmdb?.overview?.takeIf { it.isNotBlank() }?.trim() ?: stripHtml(info.content).ifBlank { "暂无简介" }
                 VodLinkText(
+                    modifier = Modifier.fillMaxWidth(),
                     text = overview,
                     fontSize = 12.5.sp,
                     lineHeight = 17.sp,

@@ -29,7 +29,8 @@ object LiveEpg {
     private const val MIN_DAY_PROGRAMS = 3
 
     private val GMT8: TimeZone = TimeZone.getTimeZone("GMT+8:00")
-    private val cache = HashMap<String, List<LiveEpgProgram>>()
+    // 主线程读（cached）、IO 线程写（补齐后缓存），普通 HashMap 并发读写不安全
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, List<LiveEpgProgram>>()
 
     data class Resolved(val logo: String, val tagName: String)
 
@@ -58,49 +59,93 @@ object LiveEpg {
 
     fun cached(channel: LiveChannel): List<LiveEpgProgram>? = cache[cacheKey(channel)]
 
-    /** 阻塞调用，放 IO 线程。加载今天及过去 6 天，供节目单七天回看。 */
-    fun fetch(channel: LiveChannel, tagName: String, configEpg: String): List<LiveEpgProgram> {
-        cache[cacheKey(channel)]?.let { return it }
-        val address = address(configEpg)
-        val names = queryNames(channel.name, tagName)
+    /**
+     * 一次换台的 EPG 拉取会话（阻塞调用，放 IO 线程）：
+     * 先 [Session.today] 发布今天、再 [Session.rest] 后台补过去 6 天供回看。
+     * 原版七天串行全回来才发布，弱网转圈十几秒；且取消不生效，
+     * 快速换台时多个七天拉取在 IO 线程池里叠着跑抢 CPU/网络。
+     * 会话内同 URL 只下载/解析一次：XMLTV 源七天是同一份大文件，
+     * 原版下载七遍、DOM 解析七遍。
+     */
+    fun session(channel: LiveChannel, tagName: String, configEpg: String): Session =
+        Session(channel, tagName, configEpg)
+
+    class Session internal constructor(
+        private val channel: LiveChannel,
+        private val tagName: String,
+        configEpg: String,
+    ) {
+        private val names = queryNames(channel.name, tagName)
         // 自定义 EPG 只给了最近一段时（如 m3u 的 x-tvg-url 回看单）靠内置源补齐
-        val sources = if (address == DEFAULT_EPG_ADDRESS) listOf(address) else listOf(address, DEFAULT_EPG_ADDRESS)
-        val all = ArrayList<LiveEpgProgram>()
-        val seen = HashSet<String>()
-        val today = Date()
-        for (offset in 0 until REPLAY_DAYS) {
+        private val sources = address(configEpg).let { address ->
+            if (address == DEFAULT_EPG_ADDRESS) listOf(address) else listOf(address, DEFAULT_EPG_ADDRESS)
+        }
+        private val bodyCache = HashMap<String, String>()
+        private val xmlCache = HashMap<String, List<LiveEpgProgram>>()
+        private val todayDate = Date()
+
+        fun today(shouldContinue: () -> Boolean): List<LiveEpgProgram> = day(0, shouldContinue)
+
+        /** 补齐过去 6 天并缓存完整结果；中途取消返回 null，不缓存半成品 */
+        fun rest(todayPrograms: List<LiveEpgProgram>, shouldContinue: () -> Boolean): List<LiveEpgProgram>? {
+            val all = ArrayList(todayPrograms)
+            val seen = HashSet<String>()
+            for (program in todayPrograms) {
+                seen.add("${program.start.time}|${program.stop.time}|${program.title}")
+            }
+            for (offset in 1 until REPLAY_DAYS) {
+                if (!shouldContinue()) return null
+                for (program in day(offset, shouldContinue)) {
+                    val key = "${program.start.time}|${program.stop.time}|${program.title}"
+                    if (seen.add(key)) all.add(program)
+                }
+            }
+            if (!shouldContinue()) return null
+            val result = all.sortedBy { it.start }
+            cache[cacheKey(channel)] = result
+            return result
+        }
+
+        private fun day(offset: Int, shouldContinue: () -> Boolean): List<LiveEpgProgram> {
             val date = Calendar.getInstance().apply {
-                time = today
+                time = todayDate
                 add(Calendar.DAY_OF_YEAR, -offset)
             }.time
-            val day = bestDay(sources, names, tagName, date)
-            for (program in day) {
-                val key = "${program.start.time}|${program.stop.time}|${program.title}"
-                if (seen.add(key)) all.add(program)
-            }
+            return bestDay(date, shouldContinue)
         }
-        val result = all.sortedBy { it.start }
-        cache[cacheKey(channel)] = result
-        return result
-    }
 
-    /** 一天里取条数最多的那份节目单，够 [MIN_DAY_PROGRAMS] 条就不再问下一个源 */
-    private fun bestDay(
-        sources: List<String>,
-        names: List<String>,
-        tagName: String,
-        date: Date,
-    ): List<LiveEpgProgram> {
-        var best = emptyList<LiveEpgProgram>()
-        for (source in sources) {
-            val queryNames = if (isTemplate(source)) names else names.take(1)
-            for (name in queryNames) {
-                val list = request(buildUrl(source, name, date), tagName, date).orEmpty()
-                if (list.size > best.size) best = list
-                if (best.size >= MIN_DAY_PROGRAMS) return best
+        /** 一天里取条数最多的那份节目单，够 [MIN_DAY_PROGRAMS] 条就不再问下一个源 */
+        private fun bestDay(date: Date, shouldContinue: () -> Boolean): List<LiveEpgProgram> {
+            var best = emptyList<LiveEpgProgram>()
+            for (source in sources) {
+                val queryNames = if (isTemplate(source)) names else names.take(1)
+                for (name in queryNames) {
+                    if (!shouldContinue()) return best
+                    val list = requestDay(buildUrl(source, name, date), date)
+                    if (list.size > best.size) best = list
+                    if (best.size >= MIN_DAY_PROGRAMS) return best
+                }
+            }
+            return best
+        }
+
+        private fun requestDay(url: String, date: Date): List<LiveEpgProgram> {
+            val body = bodyCache.getOrPut(url) { fetchBody(url) }
+            val trim = body.trim()
+            return when {
+                trim.isEmpty() -> emptyList()
+                trim.startsWith("<?xml") || trim.startsWith("<tv") || trim.contains("<programme") -> {
+                    // 整份 XML 只解析一次，七天按日期切片
+                    val all = xmlCache.getOrPut(url) { parseXmlAll(body, tagName) }
+                    val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply { timeZone = GMT8 }
+                    val dayStart = dayFormat.parse(dayFormat.format(date))!!
+                    val dayEnd = Date(dayStart.time + TimeUnit.DAYS.toMillis(1))
+                    all.filter { it.stop.after(it.start) && it.start.before(dayEnd) && it.stop.after(dayStart) }
+                }
+                body.contains("epg_data") || trim.startsWith("{") -> parseJson(body, date)
+                else -> emptyList()
             }
         }
-        return best
     }
 
     private fun isTemplate(address: String): Boolean =
@@ -109,20 +154,13 @@ object LiveEpg {
     private fun cacheKey(channel: LiveChannel): String =
         channel.name + "_" + SimpleDateFormat("MM-dd", Locale.getDefault()).format(Date())
 
-    private fun request(url: String, tagName: String, date: Date): List<LiveEpgProgram>? = runCatching {
+    /** 下载原文，失败返回空串（会话内按 URL 缓存，XMLTV 七天共用一份） */
+    private fun fetchBody(url: String): String = runCatching {
         val client = OkGoHelper.getDefaultClient() ?: com.github.catvod.net.OkHttp.client()
         client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-            if (resp.code() != 200) return@use null
-            val body = resp.body()?.string().orEmpty()
-            val trim = body.trim()
-            when {
-                trim.isEmpty() -> emptyList()
-                trim.startsWith("<?xml") || trim.startsWith("<tv") || trim.contains("<programme") -> parseXml(body, tagName, date)
-                body.contains("epg_data") || trim.startsWith("{") -> parseJson(body, date)
-                else -> emptyList()
-            }
+            if (resp.code() != 200) "" else resp.body()?.string().orEmpty()
         }
-    }.getOrNull()
+    }.getOrDefault("")
 
     private fun queryNames(channelName: String, tagName: String): List<String> {
         val list = ArrayList<String>()
@@ -154,13 +192,17 @@ object LiveEpg {
         val channelName = obj.optString("channel_name", obj.optString("channel", ""))
         if (unavailable(channelName)) return list
         val array = findArray(obj) ?: return list
+        // 格式化器整份只建一次复用：原版每条节目 start/end 各新建至多 4 个 SimpleDateFormat
+        val formats = listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm")
+            .map { pattern -> SimpleDateFormat(pattern, Locale.getDefault()).apply { timeZone = GMT8; isLenient = false } }
+        val dayPrefix = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply { timeZone = GMT8 }.format(date)
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
             val title = item.optString("title", item.optString("name", ""))
                 .replace(" --免费使用", "").replace("--免费使用", "").trim()
             if (title.isEmpty() || unavailable(title)) continue
-            val start = parseJsonDate(date, item.optString("start", item.optString("start_time", item.optString("starttime", "")))) ?: continue
-            var end = parseJsonDate(date, item.optString("end", item.optString("end_time", item.optString("endtime", "")))) ?: continue
+            val start = parseJsonDate(dayPrefix, formats, item.optString("start", item.optString("start_time", item.optString("starttime", "")))) ?: continue
+            var end = parseJsonDate(dayPrefix, formats, item.optString("end", item.optString("end_time", item.optString("endtime", "")))) ?: continue
             if (!end.after(start)) end = Date(end.time + TimeUnit.DAYS.toMillis(1))
             list.add(LiveEpgProgram(title, start, end))
         }
@@ -178,22 +220,26 @@ object LiveEpg {
         return null
     }
 
-    private fun parseJsonDate(date: Date, text: String): Date? {
+    /** formats 前两个解析带日期文本，后两个解析补上 [dayPrefix] 的纯时间文本 */
+    private fun parseJsonDate(dayPrefix: String, formats: List<SimpleDateFormat>, text: String): Date? {
         val t = text.trim()
         if (t.isEmpty()) return null
-        for (pattern in listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm")) {
-            runCatching { return SimpleDateFormat(pattern, Locale.getDefault()).apply { timeZone = GMT8; isLenient = false }.parse(t) }
-        }
-        val day = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply { timeZone = GMT8 }.format(date)
-        for (pattern in listOf("HH:mm:ss", "HH:mm")) {
-            runCatching { return SimpleDateFormat("yyyy-MM-dd $pattern", Locale.getDefault()).apply { timeZone = GMT8; isLenient = false }.parse("$day $t") }
+        if (t.contains('-')) {
+            for (format in formats.take(2)) {
+                runCatching { return format.parse(t) }
+            }
+        } else {
+            for (format in formats.drop(2)) {
+                runCatching { return format.parse("$dayPrefix $t") }
+            }
         }
         return null
     }
 
     private fun unavailable(text: String) = text.contains("未提供") || text.contains("暂无")
 
-    private fun parseXml(xml: String, channelName: String, date: Date): List<LiveEpgProgram> {
+    /** 整份 XMLTV 一次解析出该频道全部日期的节目，会话内缓存后按天切片 */
+    private fun parseXmlAll(xml: String, channelName: String): List<LiveEpgProgram> {
         val list = ArrayList<LiveEpgProgram>()
         runCatching {
             val factory = DocumentBuilderFactory.newInstance().apply {
@@ -220,17 +266,17 @@ object LiveEpg {
                     if (target == normalize(names.item(j).textContent)) { ids.add(id); break }
                 }
             }
-            val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply { timeZone = GMT8 }
-            val dayStart = dayFormat.parse(dayFormat.format(date))!!
-            val dayEnd = Date(dayStart.time + TimeUnit.DAYS.toMillis(1))
+            // 格式化器整份复用：原版每条 programme 新建两个 SimpleDateFormat
+            val withZone = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.getDefault())
+            val plain = SimpleDateFormat("yyyyMMddHHmmss", Locale.getDefault()).apply { timeZone = GMT8 }
             val programmes = doc.getElementsByTagName("programme")
             for (i in 0 until programmes.length) {
                 val el = programmes.item(i) as? Element ?: continue
                 val channel = el.getAttribute("channel")
                 if (channel !in ids && target != normalize(channel)) continue
-                val start = parseXmlDate(el.getAttribute("start")) ?: continue
-                val end = parseXmlDate(el.getAttribute("stop")) ?: continue
-                if (!end.after(start) || !start.before(dayEnd) || !end.after(dayStart)) continue
+                val start = parseXmlDate(el.getAttribute("start"), withZone, plain) ?: continue
+                val end = parseXmlDate(el.getAttribute("stop"), withZone, plain) ?: continue
+                if (!end.after(start)) continue
                 val titles = el.getElementsByTagName("title")
                 list.add(LiveEpgProgram(if (titles.length > 0) titles.item(0).textContent else "", start, end))
             }
@@ -238,11 +284,11 @@ object LiveEpg {
         return list.sortedBy { it.start }
     }
 
-    private fun parseXmlDate(text: String): Date? {
+    private fun parseXmlDate(text: String, withZone: SimpleDateFormat, plain: SimpleDateFormat): Date? {
         val t = text.trim()
         if (t.isEmpty()) return null
-        runCatching { return SimpleDateFormat("yyyyMMddHHmmss Z", Locale.getDefault()).parse(t) }
-        runCatching { return SimpleDateFormat("yyyyMMddHHmmss", Locale.getDefault()).apply { timeZone = GMT8 }.parse(t) }
+        runCatching { return withZone.parse(t) }
+        runCatching { return plain.parse(t) }
         return null
     }
 

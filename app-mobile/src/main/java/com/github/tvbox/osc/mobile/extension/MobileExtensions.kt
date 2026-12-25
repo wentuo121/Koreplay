@@ -17,7 +17,18 @@ object MobileExtensions {
     /** 加载失败的扩展：id → 原因 */
     val failures: Map<String, String> @Synchronized get() = LinkedHashMap(failureMap)
 
-    val registry: ExtensionRegistry by lazy { load() }
+    @Volatile
+    private var loaded = false
+
+    /** 扩展是否已加载（不触发加载）：首帧先出首页，导航先只显示本体 tab */
+    val isLoaded: Boolean get() = loaded
+
+    val registry: ExtensionRegistry by lazy { load().also { loaded = true } }
+
+    /** 首帧站稳后主动加载扩展（追剧等），在此之前只有真正用到扩展的入口才会同步触发 */
+    fun preload() {
+        registry
+    }
 
     private fun installedIds(): List<String> =
         if (BuildConfig.DEBUG) BuildConfig.DEBUG_EXTENSIONS.split(',').map { it.trim() }.filter { it.isNotEmpty() }

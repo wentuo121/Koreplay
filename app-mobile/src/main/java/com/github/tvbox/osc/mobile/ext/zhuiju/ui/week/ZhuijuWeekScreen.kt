@@ -118,8 +118,10 @@ fun ZhuijuWeekScreen(
     val metaRefreshing by ZhuijuMeta.refreshing.collectAsStateWithLifecycle()
     val connected = remember(auth) { TraktAuth.isConnected }
     val zone = remember { ZoneId.systemDefault() }
-    // 跨过零点自动换「今天」
-    val today by produceState(LocalDate.now(zone)) {
+    // 跨过零点自动换「今天」；保活隐藏时停转，可见时重算
+    val weekVisible = com.github.tvbox.osc.mobile.ui.LocalPageVisible.current
+    val today by produceState(LocalDate.now(zone), weekVisible) {
+        if (!weekVisible) return@produceState
         while (true) {
             delay(60_000)
             val now = LocalDate.now(zone)
@@ -135,7 +137,11 @@ fun ZhuijuWeekScreen(
     // 竖屏月历默认收起成一周，点把手展开整月
     var calendarExpanded by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
+    // 同步/元数据刷新延后到首帧之后：进页先出月历，不与组合抢 CPU/网络；
+    // 保活返回也走这里（内部有最小间隔节流，不会每次真同步）
+    LaunchedEffect(weekVisible) {
+        if (!weekVisible) return@LaunchedEffect
+        delay(400)
         TraktSync.requestSync()
         ZhuijuMeta.requestRefresh()
     }

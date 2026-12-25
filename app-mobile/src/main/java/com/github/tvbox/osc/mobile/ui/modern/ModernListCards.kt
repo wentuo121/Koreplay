@@ -23,6 +23,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
+import com.github.tvbox.osc.mobile.ui.component.tvFocusMemoryRegister
+import com.github.tvbox.osc.mobile.ui.component.tvImageFocusRing
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -44,16 +51,19 @@ internal fun modernMeta(item: VodItem): String = listOfNotNull(
 @Composable
 fun ModernListCard(item: VodItem, modifier: Modifier = Modifier, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     val palette = modernPalette()
+    var focused by remember { mutableStateOf(false) }
     Row(
         modifier
             .fillMaxWidth()
             .padding(bottom = 10.dp)
-            .modernClick(pressed = 0.98f, onLongClick = onLongClick, onClick = onClick)
+            .tvFocusMemoryRegister()
+            .onFocusChanged { focused = it.hasFocus }
+            // 白框只圈海报图，整卡不描边
+            .modernClick(pressed = 0.98f, onLongClick = onLongClick, highlight = false, onClick = onClick)
             .clip(themedShape(ModernTokens.CardRadius))
-            .background(palette.card)
             .padding(10.dp),
     ) {
-        ModernPoster(item.pic, item.name, Modifier.size(width = 78.dp, height = 104.dp).clip(themedShape(10.dp)))
+        ModernPoster(item.pic, item.name, Modifier.size(width = 78.dp, height = 104.dp).tvImageFocusRing(themedShape(10.dp), focused).clip(themedShape(10.dp)))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).heightIn(min = 104.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Column {
@@ -74,17 +84,19 @@ fun ModernListCard(item: VodItem, modifier: Modifier = Modifier, onClick: () -> 
 @Composable
 fun ModernCompactCard(item: VodItem, modifier: Modifier = Modifier, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     val palette = modernPalette()
+    var focused by remember { mutableStateOf(false) }
     Row(
         modifier
             .fillMaxWidth()
             .padding(bottom = 8.dp)
-            .modernClick(pressed = 0.98f, onLongClick = onLongClick, onClick = onClick)
+            .tvFocusMemoryRegister()
+            .onFocusChanged { focused = it.hasFocus }
+            .modernClick(pressed = 0.98f, onLongClick = onLongClick, highlight = false, onClick = onClick)
             .clip(themedShape(14.dp))
-            .background(palette.card)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ModernPoster(item.pic, item.name, Modifier.size(48.dp).clip(themedShape(10.dp)), iconSize = 20.dp)
+        ModernPoster(item.pic, item.name, Modifier.size(48.dp).tvImageFocusRing(themedShape(10.dp), focused).clip(themedShape(10.dp)), iconSize = 20.dp)
         Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
             Text(stripTags(item.name), color = palette.label, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -110,7 +122,6 @@ fun ModernTextCard(item: VodItem, modifier: Modifier = Modifier, onClick: () -> 
             .padding(bottom = 6.dp)
             .modernClick(pressed = 0.985f, onLongClick = onLongClick, onClick = onClick)
             .clip(themedShape(12.dp))
-            .background(palette.card)
             .padding(start = 14.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -146,7 +157,6 @@ fun ModernLargeCard(item: VodItem, modifier: Modifier = Modifier, onClick: () ->
             .aspectRatio(16f / 9f)
             .modernClick(pressed = 0.98f, onLongClick = onLongClick, onClick = onClick)
             .clip(shape)
-            .border(0.6.dp, palette.separator, shape),
     ) {
         ModernPoster(item.pic, item.name, Modifier.fillMaxSize(), iconSize = 40.dp)
         Box(

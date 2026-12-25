@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.player
 
+import com.github.tvbox.osc.mobile.ui.search.isTvDevice
+
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -17,6 +19,20 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import com.github.tvbox.osc.mobile.ui.component.TvFocusMemory
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -55,6 +71,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.AvTimer
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Bookmarks
@@ -93,7 +110,6 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SurroundSound
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -106,6 +122,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -113,7 +130,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -154,14 +170,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import xyz.doikki.videoplayer.player.VideoView
 
-/** 播放器控件自动隐藏延迟：3 秒 */
-private const val HIDE_DELAY = 3000L
+/** 播放器控件自动隐藏延迟：5 秒（照蜂蜜TV） */
+private const val HIDE_DELAY = 5000L
 
 private val IconShadow = Color(0x80000000)
 internal val ScrimBlack = Color(0x33000000)
-private val ActiveBlueStart = Color(0xA64FA7FF)
-private val ActiveBlueEnd = Color(0x885A8BFF)
-private val ActiveIconTint = Color(0xFFBFE2FF)
+private val ActiveBlueStart = Color(0xE6FFFFFF)
+private val ActiveBlueEnd = Color(0xB3FFFFFF)
+private val ActiveIconTint = Color(0xFF141433)
 
 /** 手势期间显示的提示 */
 internal data class GestureHud(val icon: ImageVector, val label: String, val progress: Float)
@@ -229,6 +245,11 @@ fun PlayerHost(
     var pip by remember { mutableStateOf(false) }
     var hud by remember { mutableStateOf<GestureHud?>(null) }
     var dragging by remember { mutableFloatStateOf(-1f) }
+    // TV 全屏走蜂蜜式底部控件条（TvFullscreenChrome），手机版 chrome 不变
+    val tv = isTvDevice()
+    val tvBarFirstFocus = remember { FocusRequester() }
+    // TV 底部条焦点移动/点按计数：重置 5 秒自动隐藏，别在遥控选按钮时把条收走
+    var controlsActivity by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val currentOnPrev by rememberUpdatedState(onPrev)
@@ -321,9 +342,10 @@ fun PlayerHost(
 
     // 影院样式的 ⋯ 菜单打开期间不自动隐藏控件
     var chromeMenuOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(session.playing, controls, dragging, fullscreen, locked, pip, chromeMenuOpen) {
-        // 暂停时也要自动隐藏
-        if (controls && !locked && dragging < 0f && !pip && !chromeMenuOpen) {
+    LaunchedEffect(session.playing, controls, dragging, fullscreen, locked, pip, chromeMenuOpen, sheet, controlsActivity) {
+        // 暂停时也要自动隐藏；TV 面板打开期间不收条，关面板后重新计时
+        if (controls && !locked && dragging < 0f && !pip && !chromeMenuOpen &&
+            !(tv && sheet != PlayerSheet.None)) {
             delay(HIDE_DELAY)
             controls = false
         }
@@ -347,9 +369,99 @@ fun PlayerHost(
             session.clearMessage()
         }
     }
+    val playerFocus = remember { FocusRequester() }
+    val playerFocusKey = remember { Any() }
+    var playerRootFocused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+    val focusTvBarSoon: () -> Unit = {
+        scope.launch {
+            for (attempt in 0 until 12) {
+                if (runCatching { tvBarFirstFocus.requestFocus() }.getOrDefault(false)) break
+                delay(16)
+            }
+        }
+    }
+    // 蜂蜜TV：全屏返回先隐藏控件，再按才退全屏（详情页 BackHandler 接管）
+    BackHandler(enabled = fullscreen && controls && sheet == PlayerSheet.None && !pip) {
+        controls = false
+        runCatching { playerFocus.requestFocus() }
+    }
+    DisposableEffect(playerFocusKey) {
+        TvFocusMemory.register(playerFocusKey, playerFocus)
+        onDispose { TvFocusMemory.disposed(playerFocusKey) }
+    }
+    // TV：进详情焦点先落播放框（确认全屏、方向去选集/线路）；退全屏焦点回原位
+    var wasFullscreen by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        // 进详情焦点落播放框：要赶在旧页面焦点恢复（350ms）之前拿到，
+        // 否则焦点被还给旧页，详情上下左右全不动。重试几次防首帧未组合；
+        // 期间用户已把焦点移到别处（代次变化且不在播放框）就停，不抢。
+        val generationAtStart = TvFocusMemory.focusGeneration
+        for (waitMs in listOf(120L, 230L, 350L, 600L)) {
+            delay(waitMs)
+            if (currentFullscreen || playerRootFocused) break
+            if (TvFocusMemory.focusGeneration != generationAtStart) break
+            runCatching { playerFocus.requestFocus() }
+        }
+    }
+    // 点播放/进全屏先收系统输入法：别让键盘在画面上闪一下
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(fullscreen, started) {
+        if (fullscreen || started) keyboardController?.hide()
+    }
     LaunchedEffect(fullscreen) {
         controls = true
         if (!fullscreen) locked = false
+        if (fullscreen) {
+            if (!tv || !started) {
+                delay(80)
+                runCatching { playerFocus.requestFocus() }
+            }
+        } else if (wasFullscreen) {
+            // 上一焦点不存在（播放钮等未登记的旧路径）时落小窗本体，
+            // 不能整页无焦点；方向键从小窗再去页签/选集
+            if (!TvFocusMemory.restorePrevious()) {
+                delay(80)
+                runCatching { playerFocus.requestFocus() }
+            }
+        }
+        wasFullscreen = fullscreen
+    }
+    // TV 全屏焦点归属：控件唤出（含进全屏/关面板）落底部条第一个（播放键）；
+    // 控件收起（返回/菜单/确认/5 秒）回播放器本体，左右快进、确认暂停隐藏的蜂蜜逻辑才接得住。
+    // 面板打开期间不抢焦点，方向键归面板。
+    // 面板打开前焦点在哪颗坞钮上，关面板就回哪颗（旧版一律回暂停钮）
+    var sheetOpenerKey by remember { mutableStateOf<Any?>(null) }
+    var sheetWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(sheet) {
+        if (sheet != PlayerSheet.None) {
+            if (!sheetWasOpen) sheetOpenerKey = TvFocusMemory.lastFocused
+            sheetWasOpen = true
+        }
+    }
+    LaunchedEffect(tv, fullscreen, controls, sheet, locked, pip, started) {
+        if (!tv || !fullscreen || pip || locked || sheet != PlayerSheet.None) return@LaunchedEffect
+        if (controls) {
+            if (!started) return@LaunchedEffect
+            val opener = if (sheetWasOpen) sheetOpenerKey?.let { TvFocusMemory.requesters[it] } else null
+            sheetWasOpen = false
+            sheetOpenerKey = null
+            val target = opener ?: tvBarFirstFocus
+            var landed = false
+            for (attempt in 0 until 12) {
+                if (runCatching { target.requestFocus() }.getOrDefault(false)) {
+                    landed = true
+                    break
+                }
+                delay(16)
+            }
+            if (!landed && opener != null) {
+                runCatching { tvBarFirstFocus.requestFocus() }
+            }
+        } else {
+            runCatching { playerFocus.requestFocus() }
+        }
     }
     LaunchedEffect(hud) {
         if (hud != null) {
@@ -367,6 +479,103 @@ fun PlayerHost(
     Box(
         modifier
             .background(Color.Black)
+            // 详情页播放框拿到焦点要有可见高亮，不然不知道光标在哪
+            .then(
+                if (playerRootFocused && !fullscreen) Modifier.border(4.dp, Color.White)
+                else Modifier,
+            )
+            .focusRequester(playerFocus)
+            .onFocusChanged { playerRootFocused = it.isFocused; if (it.isFocused) TvFocusMemory.focused(playerFocusKey) }
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                // 蜂蜜TV：菜单键无论焦点在本体还是控件按钮上都开关控件条
+                if (fullscreen && !pip && sheet != PlayerSheet.None &&
+                    event.type == KeyEventType.KeyDown && event.key == Key.Menu) {
+                    onOpenSheet(PlayerSheet.None); true
+                } else if (fullscreen && !pip && sheet == PlayerSheet.None &&
+                    event.type == KeyEventType.KeyDown && event.key == Key.Menu) {
+                    controls = !controls
+                    if (!controls) runCatching { playerFocus.requestFocus() }
+                    // TV 唤出落底部条播放键（控件已显时状态不变，靠这里直落）；非 TV 沿用几何移焦点
+                    else if (tv) focusTvBarSoon()
+                    else scope.launch { delay(80); focusManager.moveFocus(FocusDirection.Down) }
+                    true
+                // 只在焦点落在播放器本体时接管；焦点在控件按钮上时按键归按钮
+                } else if (!playerRootFocused || event.type != KeyEventType.KeyDown || pip) {
+                    false
+                } else if (!fullscreen) {
+                    // 详情页播放框：确认播放并进全屏（没起播只进全屏会是黑屏播不了）；
+                    // 还没加载出集数时不进空全屏。方向键明确移焦点去页签/选集/线路，
+                    // 不靠系统焦点搜索猜（播放框内有 AndroidView，搜索容易落空不动）。
+                    when (event.key) {
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause -> {
+                            if (canPlay) {
+                                if (!started) onPlay()
+                                onToggleFullscreen()
+                            }
+                            true
+                        }
+                        Key.DirectionDown -> { focusManager.moveFocus(FocusDirection.Down); true }
+                        Key.DirectionUp -> { focusManager.moveFocus(FocusDirection.Up); true }
+                        Key.DirectionLeft -> { focusManager.moveFocus(FocusDirection.Left); true }
+                        Key.DirectionRight -> { focusManager.moveFocus(FocusDirection.Right); true }
+                        else -> false
+                    }
+                } else if (sheet != PlayerSheet.None) {
+                    // 面板打开且焦点还在本体：按键放行给面板焦点搜索，不在面板后快进/暂停
+                    false
+                } else {
+                    val repeat = event.nativeKeyEvent.repeatCount
+                    val stepMs = PlaybackPrefs.seekStep * 1000L * (1 + repeat / 4)
+                    when (event.key) {
+                        // 蜂蜜TV：确认播放/暂停并隐藏控件
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.Spacebar,
+                        Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
+                            session.togglePlay(); controls = false; true
+                        }
+                        // 蜂蜜TV：左右快进退，中央预览目标位置/总时长
+                        Key.DirectionLeft, Key.MediaRewind -> {
+                            val target = (session.position - stepMs).coerceAtLeast(0L)
+                            session.skip(-stepMs)
+                            hud = GestureHud(seekBackIcon(),
+                                "后退 ${stepMs / 1000} 秒  ${formatTime(target)} / ${formatTime(session.duration)}",
+                                if (session.duration > 0) target.toFloat() / session.duration else -1f); true
+                        }
+                        Key.DirectionRight, Key.MediaFastForward -> {
+                            val target = if (session.duration > 0)
+                                (session.position + stepMs).coerceAtMost(session.duration)
+                            else session.position + stepMs
+                            session.skip(stepMs)
+                            hud = GestureHud(seekForwardIcon(),
+                                "前进 ${stepMs / 1000} 秒  ${formatTime(target)} / ${formatTime(session.duration)}",
+                                if (session.duration > 0) target.toFloat() / session.duration else -1f); true
+                        }
+                        // 蜂蜜TV：上下唤出控件并落焦点（TV 落底部条播放键，等控件组合完成）
+                        Key.DirectionUp -> {
+                            controls = true
+                            if (tv) focusTvBarSoon()
+                            else scope.launch { delay(80); focusManager.moveFocus(FocusDirection.Up) }; true
+                        }
+                        Key.DirectionDown -> {
+                            controls = true
+                            if (tv) focusTvBarSoon()
+                            else scope.launch { delay(80); focusManager.moveFocus(FocusDirection.Down) }; true
+                        }
+                        // 蜂蜜TV：菜单键开关底部控件条；Info 仍开选集
+                        Key.Menu -> {
+                            controls = !controls
+                            if (!controls) runCatching { playerFocus.requestFocus() }
+                            else if (tv) focusTvBarSoon()
+                            else scope.launch { delay(80); focusManager.moveFocus(FocusDirection.Down) }
+                            true
+                        }
+                        Key.Info -> { controls = true; onOpenSheet(PlayerSheet.Episodes); true }
+                        Key.MediaNext -> { onNext(); true }
+                        Key.MediaPrevious -> { onPrev(); true }
+                        else -> false
+                    }
+                }
+            }
             .testTag(if (fullscreen) "playerFullscreen" else "playerInline"),
     ) {
         // Keep the cover behind the Android subtitle views, including bitmap cues.
@@ -378,6 +587,9 @@ fun PlayerHost(
             )
         }
         AndroidView(factory = { session.host }, modifier = Modifier.fillMaxSize())
+
+        // TV 亮度遮罩：盖视频不盖控件，手机上不渲染
+        PlayerDimOverlay()
 
         GestureLayer(
             session = session,
@@ -425,11 +637,33 @@ fun PlayerHost(
 
         val chrome = remember { androidx.compose.animation.core.MutableTransitionState(false) }
         chrome.targetState = controls && !locked && !pip
-        hud?.let { if (cinema) CinemaHud(it) else GestureHudView(it) }
+        hud?.let { if (cinema || (fullscreen && tv)) CinemaHud(it) else GestureHudView(it) }
 
         if (started) {
-            AnimatedVisibility(visibleState = chrome, enter = fadeIn(), exit = fadeOut()) {
-                if (fullscreen && cinema) {
+            AnimatedVisibility(visibleState = chrome, enter = if (tv) androidx.compose.animation.EnterTransition.None else fadeIn(), exit = if (tv) androidx.compose.animation.ExitTransition.None else fadeOut()) { // TV控件显隐无动画
+                if (fullscreen && tv) {
+                    // TV 全屏：蜂蜜式底部控件条，替代影院/经典 chrome（不看样式偏好）
+                    TvFullscreenChrome(
+                        segmentAction = segmentAction,
+                        session = session,
+                        statusTop = statusTop,
+                        navBottom = navBottom,
+                        dragging = dragging,
+                        onDrag = { dragging = it },
+                        onSeekCommit = {
+                            session.seekTo(it)
+                            dragging = -1f
+                        },
+                        title = playerTitle,
+                        episodeName = episodeName,
+                        onToggleFullscreen = onToggleFullscreen,
+                        onOpen = onOpenSheet,
+                        firstFocus = tvBarFirstFocus,
+                        trapFocus = sheet == PlayerSheet.None,
+                        onUserActivity = { controlsActivity++ },
+                        hasPrev = hasPrev, hasNext = hasNext, onPrev = onPrev, onNext = onNext,
+                    )
+                } else if (fullscreen && cinema) {
                     CinemaFullscreenChrome(
                         segmentAction = segmentAction,
                         session = session,
@@ -541,8 +775,8 @@ fun PlayerHost(
                 }
             }
 
-            // 侧栏与控件同进退：锁定时只剩锁键，解锁入口收起后一起隐藏
-            if (fullscreen && !pip) {
+            // 侧栏与控件同进退：锁定时只剩锁键，解锁入口收起后一起隐藏；TV 全屏无侧栏小圆钮
+            if (fullscreen && !pip && !tv) {
                 val toggleLock = {
                     locked = !locked
                     if (!locked) controls = true
@@ -580,14 +814,15 @@ fun PlayerHost(
             if (!controls && !locked && !pip) {
                 OsdCorners(session = session, safeInsets = overlayInsets)
             }
-            if (showPlayerMiniProgress(session.bottomProgress, fullscreen, controls && !locked, pip, session.duration)) {
-                PlayerMiniProgress(
-                    progress = session.position.toFloat() / session.duration,
-                    buffered = session.buffered / 100f,
-                    fullscreen = fullscreen,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
-            }
+            // position/buffered 只在这个小组件里读：400ms 进度 tick 不重组整个 PlayerHost，
+            // 主线程少一轮整树重组，弹幕/视频合成不被周期性抢帧
+            PlayerMiniProgressHost(
+                session = session,
+                fullscreen = fullscreen,
+                controlsVisible = controls && !locked,
+                pip = pip,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
 
             // 控件收起后的 logo 水印，没有 logo 就整块不出现
             val watermarkCorner = TmdbStore.playerWatermarkCorner
@@ -916,7 +1151,6 @@ private fun InlineChrome(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ShadowIcon(Icons.Rounded.Tv, "投屏", 32.dp, 18.dp) { onOpen(PlayerSheet.Cast) }
                 ShadowIcon(Icons.Rounded.Link, "播放地址", 32.dp, 18.dp) { onOpen(PlayerSheet.Url) }
                 if (session.canReparse) {
                     ShadowIcon(Icons.AutoMirrored.Rounded.AltRoute, "解析线路", 32.dp, 18.dp) { onOpen(PlayerSheet.Parse) }
@@ -1185,7 +1419,6 @@ private fun FullscreenChrome(
                         iconSize = 21.dp,
                         onClick = { session.toggleDanmaku() },
                     )
-                    OverlayCircle(Icons.Rounded.Tv, "投屏", 36.dp, 21.dp) { onOpen(PlayerSheet.Cast) }
                     OverlayCircle(
                         icon = if (session.engine == 1) Icons.Rounded.SmartDisplay else Icons.Rounded.SurroundSound,
                         label = "切换播放器",
@@ -1290,28 +1523,19 @@ private fun FullscreenChrome(
                     }
                     DockIcon(
                         icon = Icons.Rounded.NorthEast,
-                        label = if (session.skipIntro > 0) "清除片头" else "设为片头",
+                        label = if (session.skipIntro > 0) "片头 ${formatTime(session.skipIntro * 1000L)}" else "设为片头",
                         compact = compact,
                         active = session.skipIntro > 0,
                     ) {
-                        if (session.skipIntro > 0) {
-                            session.setSkip(0, session.skipOutro)
-                        } else {
-                            session.setSkip((session.position / 1000L).toInt(), session.skipOutro)
-                        }
+                        session.captureSkipIntro()
                     }
                     DockIcon(
                         icon = Icons.Rounded.SouthEast,
-                        label = if (session.skipOutro > 0) "清除片尾" else "设为片尾",
+                        label = if (session.skipOutro > 0) "片尾 ${formatTime(session.skipOutro * 1000L)}" else "设为片尾",
                         compact = compact,
                         active = session.skipOutro > 0,
                     ) {
-                        if (session.skipOutro > 0) {
-                            session.setSkip(session.skipIntro, 0)
-                        } else {
-                            val remain = ((session.duration - session.position) / 1000L).toInt()
-                            session.setSkip(session.skipIntro, remain)
-                        }
+                        session.captureSkipOutro()
                     }
                     DockIcon(
                         icon = Icons.Rounded.Speed,
@@ -1322,6 +1546,11 @@ private fun FullscreenChrome(
                     if (tmdbId != 0) {
                         DockIcon(Icons.Rounded.Info, "剧情", compact) { onOpenTmdbPlot() }
                     }
+                    DockIcon(
+                        icon = Icons.Rounded.Audiotrack,
+                        label = "音轨 ${session.tracks(TrackKind.Audio).size} 条",
+                        compact = compact,
+                    ) { onOpen(PlayerSheet.Audio) }
                     DockIcon(
                         icon = Icons.Rounded.AspectRatio,
                         label = "画面 ${PlayerHelper.getScaleName(session.scale)}",
@@ -1814,7 +2043,7 @@ private fun TmdbPlayerLogoArt(
                 translationY = 3.dp.toPx()
                 alpha = 0.3f
             }
-            .blur(7.dp)
+            .then(if (isTvDevice()) Modifier else Modifier.blur(7.dp))
         if (painter != null) {
             androidx.compose.foundation.Image(
                 painter = painter,
@@ -1893,7 +2122,7 @@ internal fun TmdbWatermarkLogo(
                     translationY = 2.dp.toPx()
                     alpha = opacity * 0.55f
                 }
-                .blur(6.dp),
+                .then(if (isTvDevice()) Modifier else Modifier.blur(6.dp)),
         )
         AsyncImage(
             model = model,
@@ -1906,7 +2135,7 @@ internal fun TmdbWatermarkLogo(
     }
 }
 
-/** 演员头像：圆形 + 白描边 + 投影，点击打开人物弹窗 */
+/** 演员头像：圆形 + 白描边，点击打开人物弹窗 */
 @Composable
 private fun TmdbCastAvatar(
     actor: com.github.tvbox.osc.mobile.data.DetailTmdbCast,
@@ -1916,7 +2145,6 @@ private fun TmdbCastAvatar(
     Box(
         Modifier
             .size(size)
-            .shadow(8.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.16f), spotColor = Color.Black.copy(alpha = 0.16f))
             .clip(CircleShape)
             .border(1.1.dp, Color(0xCCFFFFFF), CircleShape)
             .clickable { onOpenPerson(actor.id, actor.name) }
@@ -2610,6 +2838,24 @@ private fun GestureHudView(hud: GestureHud) {
 // ---------------------------------------------------------------- 屏显
 
 @Composable
+private fun PlayerMiniProgressHost(
+    session: PlayerSession,
+    fullscreen: Boolean,
+    controlsVisible: Boolean,
+    pip: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (showPlayerMiniProgress(session.bottomProgress, fullscreen, controlsVisible, pip, session.duration)) {
+        PlayerMiniProgress(
+            progress = session.position.toFloat() / session.duration,
+            buffered = session.buffered / 100f,
+            fullscreen = fullscreen,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
 private fun OsdCorners(session: PlayerSession, safeInsets: WindowInsets) {
     val size = session.osdFontSize.sp
     // 上下两行各自分配宽度，右侧状态优先占位，长标题不能盖住时钟。
@@ -2793,7 +3039,7 @@ internal fun Context.findActivity(): Activity? {
 }
 
 internal fun Modifier.clickableNoRipple(enabled: Boolean = true, onClick: () -> Unit): Modifier =
-    this.clickable(
+    this.tvFocusHighlight(RoundedCornerShape(12.dp)).clickable(
         enabled = enabled,
         indication = null,
         interactionSource = MutableInteractionSource(),

@@ -1,8 +1,11 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+
 package com.github.tvbox.osc.mobile.ui.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,6 +28,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,6 +40,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +52,9 @@ import com.github.tvbox.osc.mobile.ui.anim.AppMotion
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -55,11 +64,68 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.content.res.Configuration
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.mobile.ui.theme.isModernUi
 import kotlinx.coroutines.delay
 
 /** 面板与页面平级（详情页竖屏）：直角、无遮罩、铺满播放器下方整块区域 */
 internal val LocalPlayerPanelInline = staticCompositionLocalOf { false }
+
+/**
+ * 面板初始焦点：内容区可点行/胶囊按组合顺序登记候选，面板打开（及设置子页下钻）时
+ * 焦点落当前选中行，没有选中行落第一行。标题栏返回/关闭不登记，方向键上移仍可达。
+ * 只在电视/大屏横屏时抢焦点，手机触摸不冒焦点圈（与 tvHomeInitialFocus 同口径）。
+ */
+internal class PanelInitialFocus {
+    private val candidates = mutableListOf<Pair<Boolean, FocusRequester>>()
+
+    fun register(selected: Boolean, requester: FocusRequester) {
+        candidates += selected to requester
+    }
+
+    fun unregister(requester: FocusRequester) {
+        candidates.removeAll { it.second === requester }
+    }
+
+    fun request(): Boolean {
+        val target = candidates.firstOrNull { it.first }?.second
+            ?: candidates.firstOrNull()?.second
+            ?: return false
+        return runCatching { target.requestFocus() }.getOrDefault(false)
+    }
+}
+
+internal val LocalPanelInitialFocus = staticCompositionLocalOf<PanelInitialFocus?> { null }
+
+/** 登记为面板初始焦点候选；不在 PlayerPanel/Popover 内容区内时无副作用。 */
+@Composable
+internal fun Modifier.panelInitialFocus(selected: Boolean = false): Modifier {
+    val holder = LocalPanelInitialFocus.current ?: return this
+    val requester = remember { FocusRequester() }
+    DisposableEffect(holder, selected) {
+        holder.register(selected, requester)
+        onDispose { holder.unregister(requester) }
+    }
+    return this.focusRequester(requester)
+}
+
+@Composable
+internal fun panelTvFocusEnabled(): Boolean = com.github.tvbox.osc.mobile.ui.theme.isTvUi()
+
+/** 面板打开后把焦点送进内容区；等进场动画首帧布局，没落上再补两次，落上即停不和用户抢。 */
+@Composable
+internal fun PanelInitialFocusEffect(holder: PanelInitialFocus, visible: Boolean) {
+    val tv = panelTvFocusEnabled()
+    LaunchedEffect(holder, visible, tv) {
+        if (!visible || !tv) return@LaunchedEffect
+        delay(120)
+        if (holder.request()) return@LaunchedEffect
+        delay(180)
+        if (holder.request()) return@LaunchedEffect
+        delay(300)
+        holder.request()
+    }
+}
 
 /**
  * 播放器所有弹层的统一外壳：
@@ -92,6 +158,18 @@ internal fun PlayerPanel(
     val useBottom = !landscape || alwaysBottom
     val cinema = PlaybackPrefs.iosPanels()
     val panelRadius = if (cinema) 24.dp else 16.dp
+    // TV 小窗统一月光磨砂；手机保持原实底面板，不动已定版的触摸观感。
+    val tvFrosted = panelTvFocusEnabled()
+    val frosted = rememberTvFrostedPalette()
+    val panelShape = if (tvFrosted) {
+        RoundedCornerShape(28.dp)
+    } else if (useBottom) {
+        RoundedCornerShape(topStart = panelRadius, topEnd = panelRadius)
+    } else {
+        RoundedCornerShape(topStart = panelRadius, bottomStart = panelRadius)
+    }
+    val initialFocus = remember { PanelInitialFocus() }
+    PanelInitialFocusEffect(initialFocus, visible)
     // 详情页竖屏：面板直接占住播放器下方那块区域，没有遮罩、没有圆角、不自己升起
     if (LocalPlayerPanelInline.current) {
         Column(
@@ -99,7 +177,7 @@ internal fun PlayerPanel(
                 .fillMaxSize()
                 .background(scheme.surface)
                 .padding(bottom = navBottom)
-                // 整块吃掉触点，别穿透到下面还留着的页签内容
+                // 整块吃掉触点，别穿透到下面还留着的页签内容（不能 canFocus=false，会连子行一起禁焦）
                 .clickable(
                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                     indication = null,
@@ -109,21 +187,23 @@ internal fun PlayerPanel(
             if (title != null) {
                 PanelHeader(title = title, subtitle = subtitle, onBack = onBack, onDismiss = onDismiss)
             }
-            Column(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .then(
-                        if (scrollable) {
-                            Modifier
-                                .verticalScroll(rememberScrollState())
-                                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)
-                        } else {
-                            Modifier
-                        },
-                    ),
-                content = content,
-            )
+            CompositionLocalProvider(LocalPanelInitialFocus provides initialFocus) {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .then(
+                            if (scrollable) {
+                                Modifier
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)
+                            } else {
+                                Modifier
+                            },
+                        ),
+                    content = content,
+                )
+            }
         }
         return
     }
@@ -155,7 +235,8 @@ internal fun PlayerPanel(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.4f))
+                    .background(if (tvFrosted) frosted.scrim else Color.Black.copy(alpha = 0.4f))
+                    .focusProperties { canFocus = false }
                     .clickable(
                         enabled = scrimReady,
                         interactionSource = androidx.compose.foundation.interaction.MutableInteractionSource(),
@@ -171,6 +252,9 @@ internal fun PlayerPanel(
             exit = if (useBottom) AppMotion.sheetExit() else AppMotion.panelExit(),
             modifier = when {
                 anchorTop != null -> Modifier.align(Alignment.TopCenter).padding(top = anchorTop)
+                // TV 磨砂窗悬浮离边，像一块浮在画面上的玻璃，不贴死屏幕边缘。
+                tvFrosted && useBottom -> Modifier.align(Alignment.BottomCenter).padding(18.dp)
+                tvFrosted -> Modifier.align(Alignment.CenterEnd).padding(top = 18.dp, end = 18.dp, bottom = 18.dp)
                 useBottom -> Modifier.align(Alignment.BottomCenter)
                 else -> Modifier.align(Alignment.CenterEnd)
             },
@@ -185,22 +269,27 @@ internal fun PlayerPanel(
                             .fillMaxWidth()
                             .height(screenH * (if (landscape) 0.62f else 0.7f))
                     } else {
-                        // 右侧抽屉：半屏宽，平板上不超过 480dp
+                        // 右侧抽屉：TV 收窄到约屏宽三分之一（上限 420dp），平板半屏宽不超过 480dp
                         Modifier
                             .fillMaxHeight()
-                            .width(minOf(LocalConfiguration.current.screenWidthDp.dp * 0.5f, 480.dp))
+                            .width(
+                                if (tvFrosted) minOf(LocalConfiguration.current.screenWidthDp.dp * 0.36f, 420.dp)
+                                else minOf(LocalConfiguration.current.screenWidthDp.dp * 0.5f, 480.dp),
+                            )
                     },
                 )
                 .then(
-                    if (useBottom) {
-                        Modifier.clip(RoundedCornerShape(topStart = panelRadius, topEnd = panelRadius))
+                    if (tvFrosted) {
+                        Modifier.tvFrostedGlass(panelShape, frosted)
                     } else {
-                        Modifier.clip(RoundedCornerShape(topStart = panelRadius, bottomStart = panelRadius))
+                        Modifier.clip(panelShape).background(scheme.surface)
                     },
                 )
-                .background(scheme.surface)
-                .padding(bottom = navBottom),
+                .padding(bottom = navBottom)
+                .focusProperties { exit = { FocusRequester.Cancel } }
+                .focusGroup(),
         ) {
+          TvFrostedTheme(frosted, enabled = tvFrosted) {
             // 影院样式：底部面板顶上的抓手条
             if (cinema && useBottom) {
                 Box(
@@ -209,7 +298,7 @@ internal fun PlayerPanel(
                         .padding(top = 8.dp)
                         .size(width = 36.dp, height = 5.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(scheme.onSurfaceVariant.copy(alpha = 0.35f)),
+                        .background((if (tvFrosted) frosted.secondary else scheme.onSurfaceVariant).copy(alpha = 0.35f)),
                 )
             }
             if (title != null) {
@@ -220,21 +309,24 @@ internal fun PlayerPanel(
                     onDismiss = onDismiss,
                 )
             }
-            Column(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .then(
-                        if (scrollable) {
-                            Modifier
-                                .verticalScroll(rememberScrollState())
-                                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)
-                        } else {
-                            Modifier
-                        },
-                    ),
-                content = content,
-            )
+            CompositionLocalProvider(LocalPanelInitialFocus provides initialFocus) {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .then(
+                            if (scrollable) {
+                                Modifier
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)
+                            } else {
+                                Modifier
+                            },
+                        ),
+                    content = content,
+                )
+            }
+          }
         }
         }
     }
@@ -254,6 +346,7 @@ private fun PanelHeader(title: String, subtitle: String?, onBack: (() -> Unit)?,
             Box(
                 Modifier
                     .size(40.dp)
+                    .tvFocusHighlight(CircleShape)
                     .clip(RoundedCornerShape(20.dp))
                     .clickable(onClick = onBack),
                 contentAlignment = Alignment.Center,
@@ -289,6 +382,7 @@ private fun PanelHeader(title: String, subtitle: String?, onBack: (() -> Unit)?,
         Box(
             Modifier
                 .size(40.dp)
+                .tvFocusHighlight(CircleShape)
                 .clip(RoundedCornerShape(20.dp))
                 .clickable(onClick = onDismiss),
             contentAlignment = Alignment.Center,
@@ -310,13 +404,17 @@ internal fun PanelRow(
     detail: String? = null,
     selected: Boolean = false,
     icon: ImageVector? = null,
+    /** 子页返回时落回本行（不画选中态，只作面板初始焦点候选） */
+    initialFocus: Boolean = false,
     onClick: () -> Unit,
 ) {
-    if (isModernUi()) return ModernPanelRow(title, detail, selected, icon, onClick)
+    if (isModernUi()) return ModernPanelRow(title, detail, selected, icon, onClick, initialFocus)
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier
             .fillMaxWidth()
+            .panelInitialFocus(selected || initialFocus)
+            .tvFocusHighlight(RoundedCornerShape(10.dp))
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 12.dp),
@@ -397,6 +495,8 @@ internal fun PanelChip(
     val scheme = MaterialTheme.colorScheme
     Box(
         modifier
+            .panelInitialFocus()
+            .tvFocusHighlight(RoundedCornerShape(999.dp))
             .clip(RoundedCornerShape(999.dp))
             .background(if (selected) scheme.primary.copy(alpha = 0.12f) else Color.Transparent)
             .border(
@@ -444,6 +544,8 @@ internal fun CopyablePanelInfo(key: String, value: String, onClick: () -> Unit) 
     Row(
         Modifier
             .fillMaxWidth()
+            .panelInitialFocus()
+            .tvFocusHighlight(RoundedCornerShape(8.dp))
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 7.dp),
@@ -480,11 +582,17 @@ internal fun Popover(
 ) {
     val scheme = MaterialTheme.colorScheme
     val ios = PlaybackPrefs.iosPanels()
-    val radius = if (ios) 14.dp else 12.dp
+    val tvFrosted = panelTvFocusEnabled()
+    val frosted = rememberTvFrostedPalette()
+    val radius = if (tvFrosted) 22.dp else if (ios) 14.dp else 12.dp
+    val shape = RoundedCornerShape(radius)
+    val initialFocus = remember { PanelInitialFocus() }
+    PanelInitialFocusEffect(initialFocus, visible)
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxSize()
+                .focusProperties { canFocus = false }
                 .clickable(
                     interactionSource = androidx.compose.foundation.interaction.MutableInteractionSource(),
                     indication = null,
@@ -502,12 +610,26 @@ internal fun Popover(
                 .padding(12.dp)
                 .offset(y = offsetY)
                 .widthIn(min = if (ios) 180.dp else 140.dp, max = 260.dp)
-                .clip(RoundedCornerShape(radius))
-                .background(scheme.surface.copy(alpha = 0.97f))
-                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.4f), RoundedCornerShape(radius))
-                .padding(vertical = 6.dp),
-            content = content,
-        )
+                .then(
+                    if (tvFrosted) {
+                        Modifier.tvFrostedGlass(shape, frosted)
+                    } else {
+                        Modifier.clip(shape)
+                            .background(Color(0xFF23233F).copy(alpha = 0.92f))
+                            .border(1.dp, scheme.outlineVariant.copy(alpha = 0.4f), shape)
+                    },
+                )
+                .padding(vertical = 6.dp)
+                .focusProperties { exit = { FocusRequester.Cancel } }
+                .focusGroup(),
+        ) {
+            val scope = this
+            TvFrostedTheme(frosted, enabled = tvFrosted) {
+                CompositionLocalProvider(LocalPanelInitialFocus provides initialFocus) {
+                    scope.content()
+                }
+            }
+        }
         }
     }
 }
@@ -525,6 +647,8 @@ internal fun PopoverRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .panelInitialFocus(selected)
+            .tvFocusHighlight(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = if (PlaybackPrefs.iosPanels()) 12.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,

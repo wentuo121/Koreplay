@@ -71,21 +71,6 @@ class LivePlayer(context: Context) {
 
     val hasSource: Boolean get() = url.isNotBlank()
 
-    /** 当前播放地址（投屏用） */
-    val currentUrl: String get() = url
-
-    /** 当前请求头（投屏用） */
-    val currentHeaders: Map<String, String> get() = headers
-
-    /**
-     * 构造投屏用的视频信息。直播是实时流，没有进度概念，position 恒为 0。
-     * [title] 用于投屏端展示（频道名等）。
-     */
-    fun castVideo(title: String): com.github.tvbox.osc.dlna.CastVideo? {
-        if (url.isBlank()) return null
-        return com.github.tvbox.osc.dlna.CastVideo(url, title, HashMap(headers), 0L)
-    }
-
     private val stall = Runnable { onStall?.invoke(started) }
     private val ticker = object : Runnable {
         override fun run() {
@@ -162,19 +147,11 @@ class LivePlayer(context: Context) {
         videoView.setSpeed(speed)
     }
 
-    /** ijk/exo 互换后重播同一地址 */
-    fun switchDecoderAndReplay(): Boolean {
-        if (url.isBlank()) return false
-        started = false
-        videoView.release()
-        if (!manager.switchLivePlayer(videoView)) return false
-        decoder = manager.livePlayerType
-        videoView.setUrl(url, HashMap(headers).takeIf { it.isNotEmpty() })
-        videoView.start()
-        return true
-    }
+    /** TV版只用EXO，不切IJK（原生库已删，切了闪退） */
+    fun switchDecoderAndReplay(): Boolean = false
 
     fun changeDecoder(index: Int) {
+        if (index != 2) return // TV版只用EXO，IJK选项点了也不切（原生库已删）
         if (index == decoder) return
         started = false
         videoView.release()
@@ -277,13 +254,9 @@ class LivePlayer(context: Context) {
 
     /** 配置里的 playerType 会被 core 以字符串写入，LivePlayerManager 按 Integer 读 */
     private fun normalizePlayType() {
-        val raw: Any? = runCatching { Hawk.get<Any>(HawkConfig.LIVE_PLAY_TYPE) }.getOrNull()
-        val value = when (raw) {
-            is Number -> return
-            is String -> raw.trim().toIntOrNull()
-            else -> null
-        } ?: Hawk.get(HawkConfig.PLAY_TYPE, 2)
-        Hawk.put(HawkConfig.LIVE_PLAY_TYPE, value)
+        // TV版已删IJK原生库：旧配置/直播源里 playerType=1 时建IJK播放器进频道就闪退，强制EXO
+        Hawk.put(HawkConfig.LIVE_PLAY_TYPE, 2)
+        Hawk.put(HawkConfig.PLAY_TYPE, 2)
     }
 
     fun release() {
@@ -297,8 +270,12 @@ class LivePlayer(context: Context) {
     private fun syncSize() {
         val size = videoView.videoSize ?: return
         if (size.size >= 2 && size[0] > 0 && size[1] > 0) {
-            videoSize = "${size[0]}×${size[1]}"
-            videoAspect = size[0].toFloat() / size[1]
+            // 1s ticker 每秒调用：尺寸没变不拼字符串、不写状态，免无谓失效
+            val label = "${size[0]}×${size[1]}"
+            if (label != videoSize) {
+                videoSize = label
+                videoAspect = size[0].toFloat() / size[1]
+            }
         }
     }
 }

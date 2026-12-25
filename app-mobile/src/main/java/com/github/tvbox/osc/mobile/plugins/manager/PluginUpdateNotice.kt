@@ -38,7 +38,7 @@ internal fun PluginUpdateNotice(
         modifier = modifier.widthIn(max = 620.dp).fillMaxWidth(),
         shape = themedShape(22.dp),
         color = opaquePluginSurface(),
-        shadowElevation = 14.dp,
+        shadowElevation = 0.dp,
     ) {
         BoxWithConstraints(
             Modifier.fillMaxWidth().pluginAmbientGlow(colors.primary, strength = if (dark) 0.16f else 0.14f),

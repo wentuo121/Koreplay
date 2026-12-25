@@ -267,7 +267,7 @@ internal fun PluginMarketScreen(
                                         Modifier.widthIn(max = 560.dp).fillMaxWidth().fillMaxHeight(0.92f),
                                         shape = themedShape(26.dp),
                                         color = opaquePluginSurface(),
-                                        shadowElevation = 16.dp,
+                                        shadowElevation = 0.dp,
                                     ) {
                                         MarketDetailPanel(
                                             entry = selected,

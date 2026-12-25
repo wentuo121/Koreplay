@@ -51,6 +51,7 @@ fun ModernSearchField(
     onClear: (() -> Unit)? = null,
     focusRequester: FocusRequester? = null,
     height: Dp = ModernTokens.FieldHeight,
+    readOnly: Boolean = false,
 ) {
     val palette = modernPalette()
     Row(
@@ -67,6 +68,7 @@ fun ModernSearchField(
             value = value,
             onValueChange = onValueChange,
             singleLine = true,
+            readOnly = readOnly,
             textStyle = TextStyle(color = palette.label, fontSize = 16.sp),
             cursorBrush = SolidColor(palette.accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -204,14 +206,34 @@ fun ModernCell(
     }
 }
 
-/** 海报图：加载中淡填充、失败/无图给影片图标，不转圈（滚动列表里更安静） */
+/** 海报图：加载中/失败/无图给磨砂渐变占位（图标+片名），不再是纯白空白 */
 @Composable
 fun ModernPoster(pic: String?, contentDescription: String?, modifier: Modifier = Modifier, iconSize: Dp = 28.dp) {
     val palette = modernPalette()
-    Box(modifier.background(palette.fill)) {
+    Box(
+        modifier.background(
+            androidx.compose.ui.graphics.Brush.linearGradient(
+                listOf(palette.accentSoft, palette.fillStrong, palette.fill),
+            ),
+        ),
+    ) {
         val placeholder: @Composable () -> Unit = {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(ModernIcons.Tv, contentDescription = null, tint = palette.tertiary, modifier = Modifier.size(iconSize))
+            Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(ModernIcons.Tv, contentDescription = null, tint = palette.tertiary, modifier = Modifier.size(iconSize))
+                    if (!contentDescription.isNullOrBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            contentDescription.replace(Regex("<[^>]*>"), ""),
+                            color = palette.secondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
+                }
             }
         }
         if (pic.isNullOrBlank()) {
@@ -222,7 +244,7 @@ fun ModernPoster(pic: String?, contentDescription: String?, modifier: Modifier =
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
-                loading = { },
+                loading = { placeholder() },
                 error = { placeholder() },
             )
         }

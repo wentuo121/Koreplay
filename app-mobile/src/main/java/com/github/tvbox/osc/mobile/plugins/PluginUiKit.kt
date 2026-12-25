@@ -436,7 +436,7 @@ internal fun PluginDialog(
                 shape = themedShape(26.dp),
                 color = opaquePluginSurface(),
                 tonalElevation = 0.dp,
-                shadowElevation = 16.dp,
+                shadowElevation = 0.dp,
             ) {
                 Column(
                     Modifier

@@ -45,7 +45,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.mobile.ui.modern.ModernIcons
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import com.github.tvbox.osc.mobile.ui.wallpaper.wallpaperSurface
 
 /** 顶栏高度，不含状态栏 */
@@ -80,6 +82,7 @@ fun HomeTopBar(
         Box(
             Modifier
                 .size(32.dp)
+                .tvFocusHighlight(RoundedCornerShape(8.dp))
                 .clip(RoundedCornerShape(8.dp))
                 .then(if (hasLogo) Modifier else Modifier.background(scheme.primaryContainer))
                 .combinedClickable(
@@ -121,6 +124,7 @@ fun HomeTopBar(
         Box(
             Modifier
                 .weight(1f)
+                .tvFocusHighlight(RoundedCornerShape(8.dp))
                 .clickable(onClick = onTitleClick),
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -142,6 +146,7 @@ fun HomeTopBar(
             tint = scheme.onSurfaceVariant,
             modifier = Modifier
                 .size(24.dp)
+                .tvFocusHighlight(androidx.compose.foundation.shape.CircleShape)
                 .clickable(onClick = onPush),
         )
         Spacer(Modifier.width(16.dp))
@@ -152,6 +157,7 @@ fun HomeTopBar(
             tint = scheme.onSurfaceVariant,
             modifier = Modifier
                 .size(24.dp)
+                .tvFocusHighlight(androidx.compose.foundation.shape.CircleShape)
                 .clickable(onClick = onSearch),
         )
         Spacer(Modifier.width(16.dp))
@@ -161,6 +167,7 @@ fun HomeTopBar(
             tint = scheme.onSurfaceVariant,
             modifier = Modifier
                 .size(24.dp)
+                .tvFocusHighlight(androidx.compose.foundation.shape.CircleShape)
                 .clickable(onClick = onHistory),
         )
         Spacer(Modifier.width(16.dp))
@@ -170,13 +177,14 @@ fun HomeTopBar(
             tint = scheme.onSurfaceVariant,
             modifier = Modifier
                 .size(24.dp)
+                .tvFocusHighlight(androidx.compose.foundation.shape.CircleShape)
                 .clickable(onClick = onFavorite),
         )
         Spacer(Modifier.width(4.dp))
     }
 }
 
-/** 分类栏右侧的图标按钮，保持 24x32 的点击区 */
+/** 分类栏右侧的图标按钮，保持 24x32 的点击区；TV 上放大到 40x44，遥控焦点认得出 */
 @Composable
 fun BarIcon(
     icon: ImageVector,
@@ -185,12 +193,15 @@ fun BarIcon(
     onClick: () -> Unit,
     size: Dp = 20.dp,
 ) {
+    val tvUi = isTvUi()
     Box(
         Modifier
-            .size(width = 24.dp, height = 32.dp)
+            .size(width = if (tvUi) 40.dp else 24.dp, height = if (tvUi) 44.dp else 32.dp)
+            .tvFocusRestore("home-bar:" + contentDescription.orEmpty())
+            .tvFocusHighlight(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(size))
+        Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(if (tvUi) size + 4.dp else size))
     }
 }

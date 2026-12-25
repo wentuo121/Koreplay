@@ -30,6 +30,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import com.github.tvbox.osc.mobile.ui.component.tvImageFocusRing
+import com.github.tvbox.osc.mobile.ui.component.TvFastFocusScroll
+import com.github.tvbox.osc.mobile.ui.component.tvFocusMemoryRegister
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -69,7 +73,7 @@ fun ModernHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpenHistory:
             }
             return@Column
         }
-        LazyColumn(state = listState, contentPadding = PaddingValues(start = side, end = side, bottom = 108.dp)) {
+        TvFastFocusScroll { LazyColumn(state = listState, contentPadding = PaddingValues(start = side, end = side, bottom = 108.dp)) {
             item { ModernLargeTitle("播放历史", subtitle = "${state.history.size} 条记录") }
             sections.forEach { (label, rows) ->
                 // 分组标题与卡片里的海报左缘对齐（卡片内边距 12）
@@ -84,7 +88,7 @@ fun ModernHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpenHistory:
                     )
                 }
             }
-        }
+        } }
     }
 
     if (confirmClear) {
@@ -120,9 +124,12 @@ private fun HistoryRow(item: HistoryItem, first: Boolean, last: Boolean, onOpen:
     val palette = modernPalette()
     val top = if (first) 14.dp else 0.dp
     val bottom = if (last) 14.dp else 0.dp
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(palette.card)) {
-        Row(Modifier.fillMaxWidth().rowClick(onClick = onOpen).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(width = 60.dp, height = 80.dp).clip(RoundedCornerShape(8.dp))) {
+    // 无灰色衬底：历史行透明，焦点只白框（rowClick 已去聚焦灰底）
+    var focused by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom))) {
+        // 白框只圈封面图，标题/进度文字在框外
+        Row(Modifier.fillMaxWidth().tvFocusMemoryRegister().onFocusChanged { focused = it.hasFocus }.modernClick(highlight = false, onClick = onOpen).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(width = 60.dp, height = 80.dp).tvImageFocusRing(RoundedCornerShape(8.dp), focused).clip(RoundedCornerShape(8.dp))) {
                 ModernPoster(item.vodInfo.pic, item.vodInfo.name, Modifier.fillMaxSize(), iconSize = 18.dp)
                 if (item.hasProgress) {
                     Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.3f))) {

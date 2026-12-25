@@ -2,12 +2,16 @@
 
 package com.github.tvbox.osc.mobile.ui
 
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.mobile.ui.player.rememberFullscreenRotation
 import com.github.tvbox.osc.mobile.ui.adaptive.*
 import com.github.tvbox.osc.mobile.ui.navigation.NavigationItem
 import com.github.tvbox.osc.mobile.ui.navigation.SharedNavigationBar
+import com.github.tvbox.osc.mobile.ui.navigation.TvTopNavigationBar
 import com.github.tvbox.osc.mobile.ui.navigation.navigationBarHeight
 import com.github.tvbox.osc.mobile.ui.theme.NavPosition
+import com.github.tvbox.osc.mobile.ui.theme.NavigationConfig
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import com.github.tvbox.osc.mobile.ui.theme.NavLayout
 import com.github.tvbox.osc.mobile.ui.theme.NavQuickAction
 import com.github.tvbox.osc.mobile.ui.theme.NavMotion
@@ -105,7 +109,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.zIndex
@@ -134,6 +137,7 @@ import com.github.tvbox.osc.mobile.data.LoadPhase
 import com.github.tvbox.osc.mobile.ui.detail.DetailScreen
 import com.github.tvbox.osc.mobile.ui.glass.GlassSurface
 import com.github.tvbox.osc.mobile.ui.home.HomeScreen
+import com.github.tvbox.osc.mobile.ui.home.TvFocusRestore
 import com.github.tvbox.osc.mobile.ui.home.OpenSourceEnvelopeDialog
 import com.github.tvbox.osc.mobile.ui.home.OpenSourceLetterPrefs
 import com.github.tvbox.osc.mobile.ui.settings.ApiConfigScreen
@@ -142,12 +146,10 @@ import com.github.tvbox.osc.mobile.ui.settings.AboutDialog
 import com.github.tvbox.osc.mobile.ui.settings.SettingsScreen
 import com.github.tvbox.osc.mobile.ui.live.LiveConfigScreen
 import com.github.tvbox.osc.mobile.ui.live.LiveScreen
-import com.github.tvbox.osc.mobile.ui.theme.GlassBase
 import androidx.compose.ui.platform.LocalConfiguration
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperBackground
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
 import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
-import com.github.tvbox.osc.mobile.ui.theme.NavInactive
 import com.github.tvbox.osc.mobile.tmdb.TmdbApi
 import com.github.tvbox.osc.mobile.tmdb.TmdbAutoScraper
 import com.github.tvbox.osc.mobile.tmdb.TmdbNavAction
@@ -176,7 +178,6 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.ui.text.style.TextOverflow
-import com.github.tvbox.osc.util.HawkConfig
 import com.orhanobut.hawk.Hawk
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
@@ -215,7 +216,7 @@ private class Tab private constructor(
         val Channel = Tab("channel", "频道", Icons.Outlined.LiveTv, Icons.Rounded.LiveTv, 30)
         val ShortDrama = Tab("shortDrama", "短剧", Icons.Outlined.Movie, Icons.Rounded.Movie, 40)
         val Settings = Tab("settings", "设置", Icons.Outlined.Settings, Icons.Rounded.Settings, 100)
-        private val builtins = listOf(Home, Channel, ShortDrama, Settings)
+        val builtins = listOf(Home, Channel, ShortDrama, Settings)
 
         fun of(tab: com.github.tvbox.osc.mobile.extension.NavTab) =
             Tab("ext:" + tab.id, tab.label, tab.icon, tab.activeIcon, tab.order, tab)
@@ -227,7 +228,7 @@ private class Tab private constructor(
     }
 }
 
-private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, RfwTheme, NavigationSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, WallpaperSetting, Changelog, CacheManage, LogSettings, BackupSync, WallpaperLibrary, NodeWebview, Search, Favorite, History, SourceFolder }
+private enum class Page { Tabs, Detail, ApiList, LiveConfig, TmdbConfig, TmdbSourceMatch, Extension, ShortDramaSources, ThemeSetting, DanmakuStyleSetting, PlaybackSetting, EpisodeRuleSetting, Changelog, CacheManage, LogSettings, BackupSync, NodeWebview, Search, Favorite, History, SourceFolder }
 
 /** TMDB 页面栈：Detail 可叠加 Person/Season/新 Detail */
 internal sealed interface TmdbRoute {
@@ -261,7 +262,6 @@ fun MobileRoot() {
     val hazeState = rememberHazeState()
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
-    val marketState = (activity as? MainActivity)?.pluginMarketState?.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val backupActions = com.github.tvbox.osc.mobile.ui.settings.rememberBackupActions()
     val navigationConfig = LocalThemeConfig.current.navigation
@@ -279,33 +279,70 @@ fun MobileRoot() {
         if (requested == "last") Hawk.get<String>("navigationLastTab", "home") else requested
     }
     var startupNavigationResolved by remember { mutableStateOf(startupNavigationKey.isEmpty()) }
+    // 启动懒加载：扩展（追剧的推荐/周历等）不在首帧同步加载——register 里有 Hawk 读、
+    // Trakt 初始化和整表 JSON 解析，冷启动直接拖慢首页。首帧只出本体 tab，
+    // 首页站稳后（见下方 LaunchedEffect）再加载扩展并把 tab 补进导航；
+    // 启动 tab 若是扩展 tab，加载完成后按原 startupNavigation 逻辑补跳。
+    var extensionsReady by remember {
+        mutableStateOf(com.github.tvbox.osc.mobile.extension.MobileExtensions.isLoaded)
+    }
+    val allTabs = remember(extensionsReady) { if (extensionsReady) Tab.all else Tab.builtins }
     var tab by remember {
-        val preferred = Tab.all.firstOrNull { it.key == startupNavigationKey && it.key !in navigationConfig.hidden &&
+        val initialTabs =
+            if (com.github.tvbox.osc.mobile.extension.MobileExtensions.isLoaded) Tab.all else Tab.builtins
+        val preferred = initialTabs.firstOrNull { it.key == startupNavigationKey && it.key !in navigationConfig.hidden &&
             runCatching { it.extension?.visible() ?: true }.getOrDefault(false) }
         mutableStateOf(
-            preferred ?: Tab.all.firstOrNull { t ->
+            preferred ?: initialTabs.firstOrNull { t ->
                 (!navigationConfig.enabled || t.key !in navigationConfig.hidden) &&
                     runCatching { t.extension?.let { it.visible() && it.openAtStartup() } == true }.getOrDefault(false)
             } ?: Tab.Home,
         )
     }
-    LaunchedEffect(tab.key) { Hawk.put("navigationLastTab", tab.key) }
+    LaunchedEffect(Unit) {
+        if (extensionsReady) return@LaunchedEffect
+        kotlinx.coroutines.delay(600)
+        com.github.tvbox.osc.mobile.extension.MobileExtensions.preload()
+        extensionsReady = true
+        // 扩展要求启动直达（如推荐页设为启动 tab）且用户还没离开首页：补跳过去，
+        // 与原来首帧直接落在该 tab 的语义一致；已切走/进了二级页就不抢。
+        if (startupNavigationKey.isEmpty() && tab == Tab.Home && page == Page.Tabs) {
+            Tab.all.firstOrNull { t ->
+                (!navigationConfig.enabled || t.key !in navigationConfig.hidden) &&
+                    runCatching { t.extension?.let { it.visible() && it.openAtStartup() } == true }.getOrDefault(false)
+            }?.let { tab = it }
+        }
+    }
+    // 切 tab 不立刻写 Hawk（加密+落盘在主线程边上）：停稳 800ms 再写，快速连切只写最后一次。
+    // 启动 tab 还没定夺（扩展未加载/接口未就绪）时不写，免得把上次的扩展 tab 覆盖成首页
+    LaunchedEffect(tab.key, extensionsReady, startupNavigationResolved) {
+        if (!extensionsReady || !startupNavigationResolved) return@LaunchedEffect
+        kotlinx.coroutines.delay(800)
+        Hawk.put("navigationLastTab", tab.key)
+    }
+    // 已访 tab 保活集合：访问过才组合，之后切走只隐藏不销毁（见 KeepAlivePage）
+    var visitedTabs by remember { mutableStateOf(setOf(tab.key)) }
+    // 搜索从顶部导航进的，返回时焦点落回导航「搜索」项（保活后导航按钮不销毁，
+    // 原靠销毁记 pending 的机制不再触发，显式记来源）
+    var searchFromNav by remember { mutableStateOf(false) }
+    LaunchedEffect(tab.key) { if (tab.key !in visitedTabs) visitedTabs = visitedTabs + tab.key }
+    // 直播页预热：首页站稳后后台先组合（保活隐藏：不播、不拉源、不抢焦），
+    // 点「直播」直接切现成页面。原版首次点直播才组合整页+建播放器，
+    // 主线程堵一帧、首页还留在屏上，就是「点直播闪首页」。
+    LaunchedEffect(Unit) {
+        if (!isTvUi()) return@LaunchedEffect
+        kotlinx.coroutines.delay(2_500)
+        if (Tab.Channel.key !in visitedTabs) visitedTabs = visitedTabs + Tab.Channel.key
+    }
     // 扩展登记的整页（设置项打开的配置页等）
     var extensionPage by remember { mutableStateOf<String?>(null) }
     var liveFullscreen by remember { mutableStateOf(false) }
     /** 首页主题打开了二级分类页：这时不显示底部导航 */
     var homeSubPage by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
+    // 开源来信不再自动弹出（原每次启动进首页弹）；只保留关于页手动打开入口，
+    // LICENSE/NOTICE 与关于里声明不动
     var showOpenSourceLetter by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(tab) {
-        if (tab == Tab.Home && OpenSourceLetterPrefs.shouldAutoShow()) {
-            kotlinx.coroutines.delay(450)
-            if (tab == Tab.Home && OpenSourceLetterPrefs.shouldAutoShow()) {
-                OpenSourceLetterPrefs.markAutoShownThisSession()
-                showOpenSourceLetter = true
-            }
-        }
-    }
     var showApiPicker by remember { mutableStateOf(false) }
     var showPush by rememberSaveable { mutableStateOf(false) }
     var pendingLocalVideo by rememberSaveable { mutableStateOf<String?>(null) }
@@ -364,8 +401,10 @@ fun MobileRoot() {
         }
     }
     val configurationReady by homeVm.configurationReady.collectAsStateWithLifecycle()
-    // 缓存：内存吃紧时放掉内存层、轮播素材预读；首页起来后再做每天一次的维护
+    // 缓存：内存吃紧时放掉内存层（轮播素材挂载时已预读）；注册回调不挡首帧，
+    // 首页站稳后再装，每天一次的维护再往后放
     LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(3_000)
         com.github.tvbox.osc.mobile.cache.CacheCenter.install(context)
         kotlinx.coroutines.delay(20_000)
         runCatching { com.github.tvbox.osc.mobile.cache.CacheCenter.maintainIfDue(context) }
@@ -385,23 +424,38 @@ fun MobileRoot() {
     }
     val searchVm: com.github.tvbox.osc.mobile.data.SearchViewModel = viewModel()
     val libraryVm: com.github.tvbox.osc.mobile.data.LibraryViewModel = viewModel()
-    LaunchedEffect(activeApiUrl) { libraryVm.loadHistory(activeApiUrl.trim()) }
+    // 历史/收藏 Room 全表观察（含逐条 Gson 解析）首启不预查：进对应页才加载，
+    // 在页内换接口时靠 activeApiUrl 变化补查
+    LaunchedEffect(page, activeApiUrl) {
+        when (page) {
+            Page.History -> libraryVm.loadHistory(activeApiUrl.trim())
+            Page.Favorite -> libraryVm.loadFavorites()
+            else -> Unit
+        }
+    }
     val vodLinkVm: com.github.tvbox.osc.mobile.data.VodLinkCategoryViewModel = viewModel()
     val vodLinkState by vodLinkVm.state.collectAsStateWithLifecycle()
     val browseVm: com.github.tvbox.osc.mobile.data.FolderBrowseViewModel = viewModel()
     val browseState by browseVm.state.collectAsStateWithLifecycle()
 
-    val navigationItems = Tab.all.map { entry ->
-        val available = (entry != Tab.ShortDrama || shortDramaAvailable) &&
-            runCatching { entry.extension?.visible() ?: true }.getOrDefault(false)
-        NavigationItem(entry.key, entry.label, entry.icon, entry.activeIcon, available,
-            if (available) null else if (entry == Tab.ShortDrama) "添加短剧站源后可用" else "请先启用对应插件功能")
-    } + com.github.tvbox.osc.mobile.ui.navigation.libraryNavigationItems()
+    // 导航项只在切页/短剧可用性变化时重算：原每次重组都跑扩展 visible()
+    // （读 Hawk、查追更表），首页加载等状态跳变时整串陪跑
+    val navigationItems = remember(tab.key, page, shortDramaAvailable, extensionsReady) {
+        allTabs.map { entry ->
+            val available = (entry != Tab.ShortDrama || shortDramaAvailable) &&
+                runCatching { entry.extension?.visible() ?: true }.getOrDefault(false)
+            NavigationItem(entry.key, entry.label, entry.icon, entry.activeIcon, available,
+                if (available) null else if (entry == Tab.ShortDrama) "添加短剧站源后可用" else "请先启用对应功能")
+        } + com.github.tvbox.osc.mobile.ui.navigation.libraryNavigationItems()
+    }
     LaunchedEffect(configurationReady, navigationItems.map { it.key to it.available }) {
-        if (configurationReady && !startupNavigationResolved) {
+        // 启动 tab 是扩展 tab 时等扩展加载完再定夺，别在导航里还没有它时就标记已解决
+        if (configurationReady && !startupNavigationResolved &&
+            (extensionsReady || !startupNavigationKey.startsWith("ext:"))
+        ) {
             startupNavigationResolved = true
             navigationItems.firstOrNull { it.action == null && it.key == startupNavigationKey && it.available && it.key !in navigationConfig.hidden }
-                ?.let { item -> Tab.all.firstOrNull { it.key == item.key }?.let { tab = it } }
+                ?.let { item -> allTabs.firstOrNull { it.key == item.key }?.let { tab = it } }
         }
     }
     LaunchedEffect(navigationItems.map { it.key to it.available }, navigationConfig.hidden, navigationConfig.enabled, tab.key) {
@@ -413,8 +467,10 @@ fun MobileRoot() {
         if (activity != null) homeVm.load(activity)
     }
 
-    // 扩展插件的开机回调（比如 Node.js 项目的「开软件自启」）
+    // 扩展插件的开机回调（追剧 Trakt 同步/元数据刷新等网络活）：
+    // 延后到首页站稳后，不与首帧/接口加载/海报抢网络与 CPU；进周历页会自同步，不等这里
     LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(5_000)
         runCatching { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.runAppStart(context) }
     }
 
@@ -486,9 +542,12 @@ fun MobileRoot() {
         if (page != Page.Detail) detailVm.cancelOpening()
     }
 
-    // 搜索只在搜索页跑：进详情/离开就暂停，回来续跑
+    // 搜索只在搜索页跑：进详情/离开就暂停，回来续跑；热榜也进页才拉（启动懒加载）
     LaunchedEffect(page) {
-        if (page == Page.Search) searchVm.resumeSearch() else searchVm.pauseSearch()
+        if (page == Page.Search) {
+            searchVm.ensureTrendingLoaded()
+            searchVm.resumeSearch()
+        } else searchVm.pauseSearch()
     }
 
     // 自动刮削：列表数据到齐后后台匹配（并发 2、间隔 300ms，见 TmdbAutoScraper）
@@ -896,26 +955,33 @@ fun MobileRoot() {
             tmdbPlotVisible -> tmdbPlotVisible = false
             tmdbStack.isNotEmpty() -> popTmdb()
             detailVm.cancelOpening() -> Unit
-            homeLoadInProgress -> homeVm.cancelHomeLoading()
-            page == Page.WallpaperLibrary -> {
-                navForward = false
-                page = Page.WallpaperSetting
-            }
             page == Page.EpisodeRuleSetting -> {
                 navForward = false
                 page = Page.PlaybackSetting
             }
-            page == Page.NavigationSetting -> {
+            page == Page.NodeWebview -> closeNodeWebview()
+            page == Page.History || page == Page.Favorite || page == Page.Search -> {
+                // 遥控返回键走这里，不走页面左上角返回箭头的 onBack：
+                // 必须同样把焦点还给对应导航项，不然回主壳整页无焦点，
+                // 方向键全没反应、再按返回直接退应用（历史/收藏真机就是这么退的）
+                val leaving = page
+                // 先登记待恢复导航焦点再切页：切页帧首页/系统焦点恢复就看得见，不先闪推荐第一封面
+                when (leaving) {
+                    Page.History -> com.github.tvbox.osc.mobile.ui.navigation.requestTvNavFocus("history")
+                    Page.Favorite -> com.github.tvbox.osc.mobile.ui.navigation.requestTvNavFocus("favorites")
+                    else -> if (searchFromNav) {
+                        searchFromNav = false
+                        com.github.tvbox.osc.mobile.ui.navigation.requestTvNavFocus("__search")
+                    }
+                }
                 navForward = false
                 page = Page.Tabs
             }
-            page == Page.NodeWebview -> closeNodeWebview()
             page == Page.TmdbConfig || page == Page.TmdbSourceMatch || page == Page.ApiList ||
                 page == Page.LiveConfig ||
                 page == Page.Extension ||
-                page == Page.WallpaperSetting || page == Page.ShortDramaSources || page == Page.ThemeSetting || page == Page.RfwTheme || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting ||
-                page == Page.Changelog || page == Page.CacheManage || page == Page.LogSettings || page == Page.BackupSync ||
-                page == Page.Search || page == Page.Favorite || page == Page.History -> {
+                page == Page.ShortDramaSources || page == Page.ThemeSetting || page == Page.DanmakuStyleSetting || page == Page.PlaybackSetting ||
+                page == Page.Changelog || page == Page.CacheManage || page == Page.LogSettings || page == Page.BackupSync -> {
                 navForward = false
                 page = Page.Tabs
             }
@@ -934,40 +1000,34 @@ fun MobileRoot() {
                 }
             }
             homeState.canGoBack -> homeVm.closeFolder()
-            else -> tab = Tab.Home
+            homeLoadInProgress -> homeVm.cancelHomeLoading()
+            else -> {
+                // 全局从哪进回哪（Koh 定版）：直播/短剧/设置/扩展 tab 按返回回主壳，
+                // 焦点定格在离开的那个导航项（直播回「直播」、设置回「设置」），
+                // 不落首页导航、不落首页首海报/大横幅。先登记待恢复再切 tab，
+                // 首页恢复让路（tvNavSuppressesHomeRestore），导航守卫把焦点守到落稳。
+                com.github.tvbox.osc.mobile.ui.navigation.requestTvNavFocus(tab.key)
+                tab = Tab.Home
+            }
         }
     }
 
     androidx.compose.runtime.CompositionLocalProvider(
         com.github.tvbox.osc.mobile.extension.LocalExtensionNavigator provides extensionNavigator,
     ) {
-    Box(Modifier.fillMaxSize()) {
-        AnimatedContent(
-            targetState = page,
-            transitionSpec = {
-                // WebView 在滑动/淡入动画里会白屏、错位或纹理不刷新，浏览器页直接切
-                if (targetState == Page.NodeWebview || initialState == Page.NodeWebview) {
-                    EnterTransition.None togetherWith ExitTransition.None
-                } else if (navForward) {
-                    AppMotion.pageForward()
-                } else {
-                    AppMotion.pageBackward()
-                }
-            },
-            label = "page",
-        ) { current ->
-            // 用 SaveableStateProvider 按 page 归档每页状态，返回上一级时滚动位置等自动恢复
-            pageStateHolder.SaveableStateProvider(current) {
-            when (current) {
-                // 主壳子包壁纸层
-            Page.Tabs -> WallpaperBackground(
+    // 主壳（顶部导航 + 已访 tab 保活区）抽成 lambda：进详情/搜索/历史等二级页时
+    // 主壳只隐藏不销毁，返回零重建；二级页盖在上面硬切进出，不做淡入淡出双绘。
+    val tabsShell: @Composable () -> Unit = {
+        WallpaperBackground(
                 Modifier.fillMaxSize(),
                 hazeState = hazeState,
             ) {
                 // 横屏：底栏换成左侧竖向导航，Tab 页内容整体右移让出导航栏（背景仍铺满）
+                // TV（方案C 蜂蜜骨架）：导航固定顶部一行，不走侧栏/底栏，内容不让位
                 val shellWindow = windowLayout()
                 val customNav = navigationConfig.enabled
-                val shellLandscape = if (!customNav) shellWindow.landscape else when (navigationConfig.position) {
+                val tvTopNav = isTvUi()
+                val shellLandscape = if (tvTopNav) false else if (!customNav) shellWindow.landscape else when (navigationConfig.position) {
                     NavPosition.AUTO -> shellWindow.landscape || shellWindow.wide
                     NavPosition.BOTTOM -> false
                     NavPosition.SIDE -> shellWindow.wide || shellWindow.landscape
@@ -980,7 +1040,7 @@ fun MobileRoot() {
                 val imeVisible = WindowInsets.ime.getBottom(density) > 0
                 val showNav = !liveFullscreen && tab != Tab.ShortDrama && !imeVisible &&
                     !(homeSubPage && tab == Tab.Home) && !hideAppNavigation
-                val endRail = customNav && navigationConfig.railOnRight
+                val endRail = !tvTopNav && customNav && navigationConfig.railOnRight
                 val railSize = if (customNav) navigationConfig.railWidthDp.dp else NavRailWidth
                 val railInset = if (shellLandscape && showNav && !endRail) railSize + safeStartInset(ignoreVisibility = true) else 0.dp
                 val railEndInset = if (shellLandscape && showNav && endRail) railSize + safeEndInset(ignoreVisibility = true) else 0.dp
@@ -988,13 +1048,13 @@ fun MobileRoot() {
                 val systemBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
                 val actualBarHeight = navigationBarHeight(navigationConfig)
                 val navigationBottomGap = if (navigationConfig.layout == NavLayout.DOCKED) 0.dp else navigationConfig.bottomGapDp.dp
-                val bottomInset = if (!customNav) null else if (!showNav || shellLandscape) {
+                val bottomInset = if (!customNav && !tvTopNav) null else if (tvTopNav || !showNav || shellLandscape) {
                     systemBottom + 16.dp
                 } else actualBarHeight + navigationBottomGap + systemBottom + 16.dp
                 var navScrolledAway by remember(tab.key, showNav, shellLandscape, navigationConfig.hideOnScroll) { mutableStateOf(false) }
                 val touchExploration = (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager)
                     ?.isTouchExplorationEnabled == true
-                val hideOnScroll = customNav && navigationConfig.hideOnScroll && !shellLandscape && !touchExploration
+                val hideOnScroll = customNav && navigationConfig.hideOnScroll && !shellLandscape && !tvTopNav && !touchExploration
                 val scrollThreshold = with(density) { 32.dp.toPx() }
                 val navScrollConnection = remember(hideOnScroll, scrollThreshold, tab.key, showNav, shellLandscape) {
                     object : NestedScrollConnection {
@@ -1022,11 +1082,24 @@ fun MobileRoot() {
                 }
                 val selectNavigation: (String) -> Unit = { key ->
                     startupNavigationResolved = true
-                    Tab.all.firstOrNull { it.key == key }?.let { target ->
+                    // 切 tab 后焦点留在导航按钮上，海报/分类的待恢复作废（详情返回不走这里）
+                    TvFocusRestore.pendingKey = null
+                    if (isTvUi()) com.github.tvbox.osc.mobile.ui.navigation.markTvNavEntry()
+                    allTabs.firstOrNull { it.key == key }?.let { target ->
                         if (target == tab && customNav && navigationConfig.reselectScrollTop) {
                             NavigationScrollRequests.request(key)
                         } else tab = target
                         navScrolledAway = false
+                    }
+                }
+                val navigationQuickAction: (NavQuickAction) -> Unit = { action ->
+                    navForward = true
+                    TvFocusRestore.pendingKey = null
+                    when (action) {
+                        NavQuickAction.SEARCH -> { searchFromNav = true; searchVm.clearInput(); page = Page.Search }
+                        NavQuickAction.HISTORY -> { libraryVm.loadHistory(); page = Page.History }
+                        NavQuickAction.FAVORITES -> { libraryVm.loadFavorites(); page = Page.Favorite }
+                        NavQuickAction.PUSH -> showPush = true
                     }
                 }
                 androidx.compose.runtime.CompositionLocalProvider(
@@ -1041,14 +1114,30 @@ fun MobileRoot() {
                     Modifier
                         .fillMaxSize()
                         .nestedScroll(navScrollConnection)
-                        .hazeSource(hazeState),
+                        // 流畅版 TV：整屏内容不做 haze 捕获（导航已实心，没人消费这层捕获）
+                        .then(if (isTvUi()) Modifier else Modifier.hazeSource(hazeState)),
                 ) {
+                    // TV 顶部导航占流内一行：下键几何直达分类行/海报墙，不盖内容
+                    if (tvTopNav && showNav) {
+                        TvTopNavigationBar(
+                            items = navigationItems,
+                            selectedKey = when (page) {
+                                Page.History -> "history"
+                                Page.Favorite -> "favorites"
+                                Page.Search -> "__search"
+                                else -> tab.key
+                            },
+                            config = if (customNav) navigationConfig else NavigationConfig(),
+                            onSelect = selectNavigation,
+                            onQuickAction = navigationQuickAction,
+                            onEdit = {},
+                        )
+                    }
                     Box(Modifier.weight(1f)) {
-                        AnimatedContent(
-                            targetState = tab,
-                            transitionSpec = { AppMotion.tabSwitch() },
-                            label = "tab",
-                        ) { current ->
+                        // 已访 tab 全部保活叠放、只放置当前页：切页零重建（海报墙/列表/图片/播放器都在），
+                        // 不再 AnimatedContent 销毁旧页+双页同绘。未访 tab 不组合，内存随已访数增长。
+                        allTabs.filter { it.key in visitedTabs || it == tab }.forEach { current ->
+                        KeepAlivePage(visible = current == tab && page == Page.Tabs) {
                         tabStateHolder.SaveableStateProvider(current.key) {
                         androidx.compose.runtime.CompositionLocalProvider(LocalNavigationKey provides current.key) {
                         when (current) {
@@ -1111,10 +1200,12 @@ fun MobileRoot() {
                                     page = Page.Search
                                 },
                                 onHistory = {
+                                    libraryVm.loadHistory(activeApiUrl.trim())
                                     navForward = true
                                     page = Page.History
                                 },
                                 onFavorite = {
+                                    libraryVm.loadFavorites()
                                     navForward = true
                                     page = Page.Favorite
                                 },
@@ -1132,13 +1223,24 @@ fun MobileRoot() {
 
                             Tab.ShortDrama -> com.github.tvbox.osc.mobile.ui.shortdrama.ShortDramaScreen(
                                 active = tab == Tab.ShortDrama && page == Page.Tabs && !showApiPicker && tmdbStack.isEmpty(),
-                                onExit = { tab = Tab.Home },
+                                // 返回退出短剧：焦点回「短剧」导航（从哪进回哪）；
+                                // 侧栏点「首页」是主动去首页：焦点落「首页」导航
+                                onExit = {
+                                    com.github.tvbox.osc.mobile.ui.navigation.requestTvNavFocus(Tab.ShortDrama.key)
+                                    tab = Tab.Home
+                                },
+                                onGoHome = {
+                                    com.github.tvbox.osc.mobile.ui.navigation.requestTvNavFocus(Tab.Home.key)
+                                    tab = Tab.Home
+                                },
                                 onOpenApi = { showApiPicker = true },
                             )
 
                             Tab.Settings -> SettingsScreen(
+                                onLocalBackup = backupActions.backup,
+                                onLocalRestore = backupActions.restore,
+                                onOpenLetter = { showOpenSourceLetter = true },
                                 onBackupSync = { navForward = true; page = Page.BackupSync },
-                                onPluginManager = { (activity as? com.github.tvbox.osc.mobile.MainActivity)?.openPluginManager() },
                                 onCacheCleared = {
                                     // 爬虫包清掉后按新接口重新拉一遍，不然首页还是旧数据
                                     activity?.let { homeVm.load(it, force = true) }
@@ -1158,10 +1260,6 @@ fun MobileRoot() {
                                     page = Page.TmdbConfig
                                 },
                                 onExtensionEntry = { entry -> entry.onClick(extensionNavigator) },
-                                onWallpaperSetting = {
-                                    navForward = true
-                                    page = Page.WallpaperSetting
-                                },
                                 onShortDramaSources = {
                                     navForward = true
                                     page = Page.ShortDramaSources
@@ -1169,14 +1267,6 @@ fun MobileRoot() {
                                 onThemeSetting = {
                                     navForward = true
                                     page = Page.ThemeSetting
-                                },
-                                onRfwTheme = {
-                                    navForward = true
-                                    page = Page.RfwTheme
-                                },
-                                onNavigationSetting = {
-                                    navForward = true
-                                    page = Page.NavigationSetting
                                 },
                                 onDanmakuStyleSetting = {
                                     navForward = true
@@ -1238,12 +1328,13 @@ fun MobileRoot() {
                         }
                         }
                         }
+                        }
                     }
                     // 设置页与首页一致：内容延伸到屏底，靠列表自身底部留白让出导航栏，
                     // 玻璃胶囊后面才不会出现硬切线；频道页同样自己留白
                 }
 
-                if (customNav && showNav) {
+                if (!tvTopNav && customNav && showNav) {
                     val visibilityDuration = if (LocalThemeConfig.current.motion == MotionSpeed.OFF) 0 else when (navigationConfig.motion) {
                         NavMotion.OFF -> 0
                         NavMotion.SOFT -> 360
@@ -1268,16 +1359,8 @@ fun MobileRoot() {
                         hazeState = hazeState,
                         onSelect = selectNavigation,
                         vertical = shellLandscape,
-                        onEdit = { navForward = true; page = Page.NavigationSetting },
-                        onQuickAction = { action ->
-                            navForward = true
-                            when (action) {
-                                NavQuickAction.SEARCH -> { searchVm.clearInput(); page = Page.Search }
-                                NavQuickAction.HISTORY -> { libraryVm.loadHistory(); page = Page.History }
-                                NavQuickAction.FAVORITES -> { libraryVm.loadFavorites(); page = Page.Favorite }
-                                NavQuickAction.PUSH -> showPush = true
-                            }
-                        },
+                        onEdit = {},
+                        onQuickAction = navigationQuickAction,
                         // 贴底：不让出系统导航条，底色铺到屏幕最底下，按钮在栏内自己让开（以前整条栏被抬起来，下面露一道缝）
                         dockedInset = if (!shellLandscape && navigationConfig.layout == NavLayout.DOCKED) systemBottom else 0.dp,
                         // 贴底外形的宽屏侧栏：从屏幕顶到底贴边一整条，底色铺进状态栏、导航条和挖孔那一侧
@@ -1296,13 +1379,13 @@ fun MobileRoot() {
                         else Modifier.windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility).padding(bottom = navigationBottomGap),
                     )
                     }
-                } else if (!customNav && showNav && shellLandscape) SideNavRail(
+                } else if (!tvTopNav && !customNav && showNav && shellLandscape) SideNavRail(
                     hazeState = hazeState,
                     current = tab,
                     shortDramaAvailable = shortDramaAvailable,
                     onSelect = { startupNavigationResolved = true; tab = it },
                     modifier = Modifier.align(Alignment.CenterStart),
-                ) else if (!customNav && showNav) BottomNavBar(
+                ) else if (!tvTopNav && !customNav && showNav) BottomNavBar(
                     hazeState = hazeState,
                     current = tab,
                     shortDramaAvailable = shortDramaAvailable,
@@ -1311,55 +1394,14 @@ fun MobileRoot() {
                 )
                 if (tab == Tab.Home && tmdbStack.isEmpty() && !homeSubPage && !imeVisible &&
                     !showPush && !showApiPicker && openingItem == null && tmdbMatchLoading == null) {
-                    val starState = com.github.tvbox.osc.mobile.plugins.rememberOpenSourceStarState()
-                    com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
-                        com.github.tvbox.osc.mobile.plugins.OpenSourceStarStartupDialog(
-                            state = starState,
-                            onStar = {
-                                com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
-                                com.github.tvbox.osc.mobile.plugins.openOpenSourceStarRepo(context)
-                            },
-                            onDismissOnce = {
-                                com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
-                            },
-                            onNeverRemind = {
-                                com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForever(context)
-                            },
-                        )
-                    }
-                    val updates = marketState?.value?.homeUpdates.orEmpty()
-                    val previewUpdateNames = if (com.github.tvbox.osc.mobile.BuildConfig.DEBUG &&
-                        activity?.intent?.getBooleanExtra("debug_preview_update_notice", false) == true &&
-                        updates.isEmpty()
-                    ) listOf("Koreplay 本体", "界面插件") else updates.map { it.name }
-                    var updateNoticeHeight by remember { mutableStateOf(0.dp) }
-                    if (previewUpdateNames.isNotEmpty()) {
-                        Box(
-                            Modifier.align(Alignment.BottomCenter).padding(
-                                start = maxOf(railInset, safeStartInset(ignoreVisibility = true)) + 16.dp,
-                                end = maxOf(railEndInset, safeEndInset(ignoreVisibility = true)) + 16.dp,
-                                bottom = if (shellLandscape) systemBottom + 16.dp else bottomInset ?: (systemBottom + 116.dp),
-                            ).onSizeChanged { updateNoticeHeight = with(density) { it.height.toDp() } },
-                        ) {
-                            com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay {
-                                com.github.tvbox.osc.mobile.plugins.manager.PluginUpdateNotice(
-                                    names = previewUpdateNames,
-                                    onOpenMarket = { (activity as? MainActivity)?.openPluginMarket() },
-                                    onDismiss = { (activity as? MainActivity)?.dismissHomeUpdates() },
-                                    onIgnoreVersions = { (activity as? MainActivity)?.ignoreHomeUpdates() },
-                                    onDisableNotices = { (activity as? MainActivity)?.setHomeUpdateNoticesEnabled(false) },
-                                )
-                            }
-                        }
-                    }
                     com.github.tvbox.osc.mobile.ui.home.HomePushOverlay(
                         onPush = { showPush = true },
                         modifier = Modifier.padding(
                             start = maxOf(railInset, safeStartInset(ignoreVisibility = true)) + 6.dp,
                             end = maxOf(railEndInset, safeEndInset(ignoreVisibility = true)) + 6.dp,
-                            top = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding() + 64.dp,
-                            bottom = (if (shellLandscape) systemBottom + 16.dp else bottomInset ?: (systemBottom + 116.dp)) +
-                                (if (updates.isNotEmpty()) updateNoticeHeight + 12.dp else 0.dp),
+                            top = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding() +
+                                if (tvTopNav) 124.dp else 64.dp,
+                            bottom = if (shellLandscape) systemBottom + 16.dp else bottomInset ?: (systemBottom + 116.dp),
                         ),
                     )
                 }
@@ -1387,7 +1429,20 @@ fun MobileRoot() {
                 }
                 } // LocalNavRailInset
             }
-
+    }
+    Box(Modifier.fillMaxSize()) {
+        KeepAlivePage(visible = page == Page.Tabs) { tabsShell() }
+        if (page != Page.Tabs) {
+        AnimatedContent(
+            targetState = page,
+            // 流畅版页面切换硬切：50ms 淡入淡出也要双页同绘一帧，弱盒子上就是切页卡顿感
+            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+            label = "page",
+        ) { current ->
+            // 用 SaveableStateProvider 按 page 归档每页状态，返回上一级时滚动位置等自动恢复
+            pageStateHolder.SaveableStateProvider(current) {
+            when (current) {
+            Page.Tabs -> Unit
             Page.Detail -> WallpaperBackground(
                 Modifier.fillMaxSize(),
                 hazeState = hazeState,
@@ -1514,24 +1569,6 @@ fun MobileRoot() {
                 })
             }
 
-            Page.RfwTheme -> Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
-            ) {
-                com.github.tvbox.osc.mobile.ui.home.RfwThemeScreen(onBack = {
-                    navForward = false
-                    page = Page.Tabs
-                })
-            }
-
-            Page.NavigationSetting -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                com.github.tvbox.osc.mobile.ui.settings.NavigationSettingScreen(
-                    items = navigationItems,
-                    onBack = { navForward = false; page = Page.Tabs },
-                )
-            }
-
             Page.BackupSync -> WallpaperBackground(Modifier.fillMaxSize()) {
                 com.github.tvbox.osc.mobile.ui.settings.BackupSyncScreen(
                     onBack = { navForward = false; page = Page.Tabs },
@@ -1592,35 +1629,6 @@ fun MobileRoot() {
                 })
             }
 
-            // 壁纸设置/壁纸库页本体不铺壁纸，仅保持主题底色
-            Page.WallpaperSetting -> Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
-            ) {
-                com.github.tvbox.osc.mobile.ui.settings.WallpaperSettingScreen(
-                    onBack = {
-                        navForward = false
-                        page = Page.Tabs
-                    },
-                    onOpenLibrary = {
-                        navForward = true
-                        page = Page.WallpaperLibrary
-                    },
-                )
-            }
-
-            Page.WallpaperLibrary -> Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
-            ) {
-                com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperLibraryScreen(onBack = {
-                    navForward = false
-                    page = Page.WallpaperSetting
-                })
-            }
-
             Page.NodeWebview -> Box(
                 Modifier
                     .fillMaxSize()
@@ -1631,6 +1639,10 @@ fun MobileRoot() {
                 com.github.tvbox.osc.mobile.ui.search.SearchScreen(
                     vm = searchVm,
                     onBack = {
+                        if (searchFromNav) {
+                            searchFromNav = false
+                            com.github.tvbox.osc.mobile.ui.navigation.requestTvNavFocus("__search")
+                        }
                         navForward = false
                         page = Page.Tabs
                     },
@@ -1660,6 +1672,7 @@ fun MobileRoot() {
                 com.github.tvbox.osc.mobile.ui.library.FavoriteScreen(
                     vm = libraryVm,
                     onBack = {
+                        com.github.tvbox.osc.mobile.ui.navigation.requestTvNavFocus("favorites")
                         navForward = false
                         page = Page.Tabs
                     },
@@ -1673,6 +1686,7 @@ fun MobileRoot() {
                         vm = libraryVm,
                         historyApi = activeApiUrl.trim(),
                         onBack = {
+                            com.github.tvbox.osc.mobile.ui.navigation.requestTvNavFocus("history")
                             navForward = false
                             page = Page.Tabs
                         },
@@ -1685,6 +1699,7 @@ fun MobileRoot() {
             }
         }
             }
+        }
         }
 
         // TMDB 全屏覆盖层：栈非空时盖在当前页上面（内层页面不 dispose，
@@ -2405,7 +2420,7 @@ internal fun TmdbDetailWithPlay(
     val portraitArtwork = remember(binding) { mutableStateOf(PortraitSheetArtwork()) }
     val style2 = TmdbStore.style2Enabled
     // 样式二在页面内采样弹出菜单背景；选集面板使用当前主图与底色。
-    val detailSurface = if (style2) Modifier else Modifier.hazeSource(hazeState)
+    val detailSurface = if (style2 || isTvUi()) Modifier else Modifier.hazeSource(hazeState) // 流畅版 TV 不捕获
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().then(detailSurface)) {
             WithUiStyle(UiStyle.CLASSIC) {
@@ -2618,15 +2633,9 @@ private fun InlineEpisodeSheet(
                 .navigationBarsPadding()
                 .then(if (landscape) Modifier.widthIn(max = 640.dp).fillMaxWidth() else Modifier.fillMaxWidth())
                 .height(sheetHeight)
-                .shadow(
-                    elevation = 20.dp,
-                    shape = panelShape,
-                    ambientColor = Color.Black.copy(alpha = if (frosted) 0.16f else 0.08f),
-                    spotColor = Color.Black.copy(alpha = if (frosted) 0.16f else 0.08f),
-                )
                 .clip(panelShape)
                 .then(
-                    if (frosted) {
+                    if (frosted && !isTvUi()) { // 流畅版 TV 选集面板实心，不做 haze 毛玻璃
                         // 真毛玻璃：Haze 取 TMDB 页实时内容的背景模糊
                         Modifier
                             .hazeBlur(
@@ -2643,7 +2652,8 @@ private fun InlineEpisodeSheet(
                                 ),
                             )
                     } else {
-                        Modifier.background(Color.Black.copy(alpha = 0.2f))
+                        // 流畅版 TV 实心深底（配下方深色 scheme，白字可读）
+                        Modifier.background(if (isTvUi()) Color(0xFF171C24) else Color.Black.copy(alpha = 0.2f))
                     },
                 )
                 .border(
@@ -2657,7 +2667,7 @@ private fun InlineEpisodeSheet(
             // 壳内直接嵌选集面板，磨砂切换挂面板工具栏（toolbarActions）；
             // 配色随壳切换：磨砂=白玻璃配深字，透明=黑玻璃配白字
             androidx.compose.material3.MaterialTheme(
-                colorScheme = if (frosted) {
+                colorScheme = if (frosted && !isTvUi()) {
                     androidx.compose.material3.lightColorScheme(
                         background = Color.Transparent,
                         surface = Color.Transparent,
@@ -2711,13 +2721,6 @@ data class TmdbPlayMeta(
     val genres: String,
 )
 
-@Composable
-private fun Placeholder(text: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
 /** 底部导航：悬浮胶囊，图标 + 文字，选中主色 */
 @Composable
 private fun BottomNavBar(
@@ -2743,7 +2746,7 @@ private fun BottomNavBar(
         if (wallpaperState.useLightText) Color.White.copy(alpha = 0.15f)
         else Color.Black.copy(alpha = 0.21f)
     } else {
-        scheme.surface.copy(alpha = 0.70f)
+        Color(0xFF23233F).copy(alpha = 0.92f)
     }
     val inactiveTint = if (wallpaperActive) {
         if (wallpaperState.useLightText) Color.Black.copy(alpha = 0.87f)
@@ -2761,13 +2764,7 @@ private fun BottomNavBar(
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
             .padding(start = 32.dp, end = 32.dp, bottom = 10.dp)
-            .height(52.dp)
-            .shadow(
-                elevation = 16.dp,
-                shape = shape,
-                ambientColor = Color.Black.copy(alpha = 0.12f),
-                spotColor = Color.Black.copy(alpha = 0.2f),
-            ),
+            .height(52.dp),
     ) {
         Box(
             Modifier
@@ -2788,6 +2785,7 @@ private fun BottomNavBar(
                         Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .tvFocusHighlight(RoundedCornerShape(16.dp))
                             .clickable(
                                 interactionSource = interaction,
                                 indication = null,
@@ -2855,7 +2853,6 @@ private fun ModernLiquidNavBar(
             .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
             .padding(start = 20.dp, end = 20.dp, bottom = 8.dp)
             .height(if (showLabels) 60.dp else 52.dp)
-            .shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.22f)),
     ) {
         // 高光描边由 LiquidGlass 画；内部留 4 给镜片
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().padding(4.dp)) {
@@ -2896,8 +2893,10 @@ private fun Color.isLightTone(): Boolean = (red + green + blue) / 3f >= 0.5f
 /** 横屏侧边导航宽度（不含左侧安全区） */
 private val NavRailWidth = 76.dp
 
-/** 底栏/侧栏共用的可见 Tab：短剧按可用性、扩展 tab 按扩展自己的条件显示 */
-private fun visibleTabs(shortDramaAvailable: Boolean): List<Tab> = Tab.all.filter {
+/** 底栏/侧栏共用的可见 Tab：短剧按可用性、扩展 tab 按扩展自己的条件显示。
+ * 扩展还没懒加载完时只出本体 tab，不在这里同步触发加载。 */
+private fun visibleTabs(shortDramaAvailable: Boolean): List<Tab> =
+    (if (com.github.tvbox.osc.mobile.extension.MobileExtensions.isLoaded) Tab.all else Tab.builtins).filter {
     (it != Tab.ShortDrama || shortDramaAvailable) &&
         (it.extension?.let { ext -> runCatching { ext.visible() }.getOrDefault(false) } ?: true)
 }
@@ -2938,7 +2937,6 @@ private fun SideNavRail(
         .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility)
         .padding(start = 10.dp, top = 8.dp, bottom = 8.dp)
         .width(NavRailWidth - 18.dp)
-        .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.2f))
 
     val items: @Composable () -> Unit = {
         Column(
@@ -2954,6 +2952,7 @@ private fun SideNavRail(
                 Column(
                     Modifier
                         .fillMaxWidth()
+                        .tvFocusHighlight(RoundedCornerShape(if (modern) 22.dp else 16.dp))
                         .clip(RoundedCornerShape(if (modern) 22.dp else 16.dp))
                         .background(if (selected) accent.copy(alpha = if (glassLight) 0.14f else 0.22f) else Color.Transparent)
                         .clickable(
@@ -3000,7 +2999,7 @@ private fun SideNavRail(
         val barTint = if (wallpaper.isActive) {
             if (wallpaper.useLightText) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.21f)
         } else {
-            scheme.surface.copy(alpha = 0.70f)
+            Color(0xFF23233F).copy(alpha = 0.92f)
         }
         GlassSurface(
             hazeState = hazeState,
@@ -3025,6 +3024,7 @@ private fun LiquidNavItem(entry: Tab, selected: Boolean, tint: Color, showLabel:
     Box(
         modifier
             .fillMaxHeight()
+            .tvFocusHighlight(RoundedCornerShape(16.dp))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

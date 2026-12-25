@@ -501,7 +501,6 @@ private fun ManageableModernSiteList(
                             translationY = reorderState.dragOffsetY
                             scaleX = 1.02f
                             scaleY = 1.02f
-                            shadowElevation = 12f
                         }
                     }
                     .height(56.dp)

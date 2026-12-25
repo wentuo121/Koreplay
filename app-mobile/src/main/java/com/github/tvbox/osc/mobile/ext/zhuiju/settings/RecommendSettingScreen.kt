@@ -1,6 +1,8 @@
 package com.github.tvbox.osc.mobile.ext.zhuiju.settings
 
 import com.github.tvbox.osc.mobile.ui.settings.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -215,7 +217,7 @@ private fun SourcePickerSheet(
                 Text("选择绑定站源", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = scheme.onSurface)
                 Spacer(Modifier.weight(1f))
                 if (currentKey.isNotEmpty()) {
-                    TextButton(onClick = { onBind(null) }) { Text("解除绑定") }
+                    TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { onBind(null) }) { Text("解除绑定") }
                 }
             }
             SettingsTextField(

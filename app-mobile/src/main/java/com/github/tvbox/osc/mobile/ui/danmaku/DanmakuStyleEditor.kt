@@ -1,5 +1,8 @@
 package com.github.tvbox.osc.mobile.ui.danmaku
 
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
+import com.github.tvbox.osc.mobile.ui.player.panelInitialFocus
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.widget.Toast
@@ -11,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +53,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -65,6 +76,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.tvbox.osc.mobile.ui.component.ColorPickerDialog
+import com.github.tvbox.osc.mobile.ui.player.tvFrostedDialogContainer
+import com.github.tvbox.osc.mobile.ui.player.tvFrostedDialogModifier
 import com.github.tvbox.osc.player.danmu.DanmuStyle
 import com.github.tvbox.osc.util.DanmuHelper
 import kotlinx.coroutines.launch
@@ -208,9 +221,11 @@ private fun ModeCell(label: String, selected: Boolean, swatch: Brush, modifier: 
     val shape = RoundedCornerShape(10.dp)
     Row(
         modifier
+            .panelInitialFocus(selected)
+            .tvFocusHighlight(shape, scaleAmount = 1f, outlineInset = 2.dp)
             .clip(shape)
-            .background(if (selected) accent.copy(alpha = 0.12f) else com.github.tvbox.osc.mobile.ui.settings.settingsIdleFill())
-            .border(1.dp, if (selected) accent.copy(alpha = 0.6f) else scheme.outlineVariant.copy(alpha = 0.6f), shape)
+            .background(if (selected) Color.White.copy(alpha = 0.12f) else com.github.tvbox.osc.mobile.ui.settings.settingsIdleFill())
+            .border(1.dp, if (selected) Color.White.copy(alpha = 0.35f) else scheme.outlineVariant.copy(alpha = 0.6f), shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -228,7 +243,7 @@ private fun ModeCell(label: String, selected: Boolean, swatch: Brush, modifier: 
             label,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) accent else scheme.onSurfaceVariant,
+            color = if (selected) Color.White else scheme.onSurfaceVariant,
             maxLines = 1,
         )
     }
@@ -425,6 +440,8 @@ fun DanmakuStyleEditor(state: DanmakuStyleState, modifier: Modifier = Modifier, 
                     Modifier
                         .width(64.dp)
                         .height(28.dp)
+                        .panelInitialFocus()
+                        .tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 2.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .border(1.dp, scheme.outlineVariant, RoundedCornerShape(8.dp))
                         .clickable { editGradientIndex = -1 },
@@ -444,7 +461,7 @@ fun DanmakuStyleEditor(state: DanmakuStyleState, modifier: Modifier = Modifier, 
                 state.updateDirection(DanmuStyle.GRADIENT_VERTICAL)
             }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { state.updateGradients(emptyList()) }) {
+            TextButton(onClick = { state.updateGradients(emptyList()) }, modifier = Modifier.panelInitialFocus().tvHasFocusRing(RoundedCornerShape(999.dp))) {
                 Text("恢复默认", fontSize = 12.sp, color = accent)
             }
         }
@@ -460,7 +477,7 @@ fun DanmakuStyleEditor(state: DanmakuStyleState, modifier: Modifier = Modifier, 
         }
         OutlinedButton(
             onClick = { pickFont.launch(arrayOf("font/ttf", "font/otf", "font/sfnt", "application/x-font-ttf", "application/x-font-otf", "application/font-sfnt", "application/octet-stream", "*/*")) },
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp).panelInitialFocus().tvHasFocusRing(RoundedCornerShape(999.dp)),
         ) {
             Icon(Icons.Rounded.FileUpload, null, Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
@@ -482,7 +499,7 @@ fun DanmakuStyleEditor(state: DanmakuStyleState, modifier: Modifier = Modifier, 
         Spacer(Modifier.height(12.dp))
         // 设置页把「恢复默认」放在顶栏，这里只在播放器面板里显示
         if (showReset) {
-            TextButton(onClick = { state.reset() }, modifier = Modifier.align(Alignment.End)) {
+            TextButton(onClick = { state.reset() }, modifier = Modifier.align(Alignment.End).panelInitialFocus().tvHasFocusRing(RoundedCornerShape(999.dp))) {
                 Text("恢复默认外观", color = scheme.primary)
             }
         }
@@ -490,6 +507,7 @@ fun DanmakuStyleEditor(state: DanmakuStyleState, modifier: Modifier = Modifier, 
 
     editColorIndex?.let { index ->
         ColorPickerDialog(
+            tvFocus = true,
             initial = state.colors.getOrNull(index) ?: 0xFFFFFFFF.toInt(),
             title = if (index < 0) "添加颜色" else "修改颜色",
             onDismiss = { editColorIndex = null },
@@ -528,17 +546,18 @@ fun DanmakuStyleEditor(state: DanmakuStyleState, modifier: Modifier = Modifier, 
         val scheme = MaterialTheme.colorScheme
         AlertDialog(
             onDismissRequest = { deleteFont = null },
-            containerColor = scheme.surface,
+            modifier = tvFrostedDialogModifier(),
+            containerColor = tvFrostedDialogContainer() ?: scheme.surface,
             title = { Text("删除字体", color = scheme.onSurface) },
             text = { Text("删除「${font.name}」？正在使用时会改回系统默认字体。", color = scheme.onSurfaceVariant) },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = {
                     DanmakuFontStore.delete(context, font)
                     if (state.font == font.key) state.updateFont(DanmuStyle.FONT_DEFAULT)
                     deleteFont = null
                 }) { Text("删除", color = scheme.error) }
             },
-            dismissButton = { TextButton(onClick = { deleteFont = null }) { Text("取消") } },
+            dismissButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { deleteFont = null }) { Text("取消") } },
         )
         }
     }
@@ -586,7 +605,8 @@ private fun GradientEditorDialog(
     val scheme = MaterialTheme.colorScheme
         AlertDialog(
             onDismissRequest = onDismiss,
-            containerColor = scheme.surface,
+            modifier = tvFrostedDialogModifier(),
+            containerColor = tvFrostedDialogContainer() ?: scheme.surface,
             title = { Text(if (isNew) "添加渐变" else "编辑渐变", color = scheme.onSurface) },
             text = {
                 Column {
@@ -614,6 +634,7 @@ private fun GradientEditorDialog(
                                 Box(
                                     Modifier
                                         .size(40.dp)
+                                        .tvFocusHighlight(CircleShape, scaleAmount = 1f, outlineInset = 2.dp)
                                         .clip(CircleShape)
                                         .background(Color(argb))
                                         .border(1.dp, scheme.outlineVariant, CircleShape)
@@ -624,6 +645,7 @@ private fun GradientEditorDialog(
                                         Modifier
                                             .align(Alignment.TopEnd)
                                             .size(16.dp)
+                                            .tvFocusHighlight(CircleShape, scaleAmount = 1f, outlineInset = 1.dp)
                                             .clip(CircleShape)
                                             .background(scheme.surface)
                                             .border(1.dp, scheme.outlineVariant, CircleShape)
@@ -639,6 +661,7 @@ private fun GradientEditorDialog(
                             Box(
                                 Modifier
                                     .size(40.dp)
+                                    .tvFocusHighlight(CircleShape, scaleAmount = 1f, outlineInset = 2.dp)
                                     .clip(CircleShape)
                                     .border(1.dp, scheme.outlineVariant, CircleShape)
                                     .clickable { stops = stops + stops.last() },
@@ -649,18 +672,18 @@ private fun GradientEditorDialog(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    TextButton(onClick = { stops = stops.reversed() }) {
+                    TextButton(onClick = { stops = stops.reversed() }, modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp))) {
                         Text("反转顺序", fontSize = 12.sp, color = scheme.primary)
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { onSave(stops) }) { Text("保存", color = scheme.primary) }
+                TextButton(onClick = { onSave(stops) }, modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp))) { Text("保存", color = scheme.primary) }
             },
             dismissButton = {
                 Row {
-                    if (onDelete != null) TextButton(onClick = onDelete) { Text("删除", color = scheme.error) }
-                    TextButton(onClick = onDismiss) { Text("取消") }
+                    if (onDelete != null) TextButton(onClick = onDelete, modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp))) { Text("删除", color = scheme.error) }
+                    TextButton(onClick = onDismiss, modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp))) { Text("取消") }
                 }
             },
         )
@@ -668,6 +691,7 @@ private fun GradientEditorDialog(
 
     editing?.let { index ->
         ColorPickerDialog(
+            tvFocus = true,
             initial = stops[index],
             title = "渐变第 ${index + 1} 色",
             onDismiss = { editing = null },
@@ -698,12 +722,29 @@ private fun SwitchLine(
     enabled: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val exitLeft = com.github.tvbox.osc.mobile.ui.settings.LocalSettingsExitLeft.current
+    // 单焦点停靠+白框：内层 Switch 只显示/触摸（canFocus=false），左关右开确认切换；
+    // 旧版整行与 Switch 双停靠且都无白框，遥控看不见焦点在哪。已关再按左回设置左栏。
     Row(
         Modifier
             .fillMaxWidth()
+            .panelInitialFocus()
+            .tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 2.dp)
+            .onKeyEvent { event ->
+                if (!enabled || event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                when (event.key) {
+                    Key.DirectionLeft -> {
+                        if (checked) { onChange(false); true }
+                        else if (exitLeft != null) exitLeft.invoke()
+                        else true
+                    }
+                    Key.DirectionRight -> { if (!checked) onChange(true); true }
+                    else -> false
+                }
+            }
             .clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled) { onChange(!checked) }
-            .padding(vertical = 6.dp),
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -711,12 +752,14 @@ private fun SwitchLine(
             Text(subtitle, fontSize = 11.sp, color = scheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.5f))
         }
         Spacer(Modifier.width(10.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onChange,
-            enabled = enabled,
-            colors = com.github.tvbox.osc.mobile.ui.settings.settingsSwitchColors(),
-        )
+        Box(Modifier.focusProperties { canFocus = false }) {
+            Switch(
+                checked = checked,
+                onCheckedChange = onChange,
+                enabled = enabled,
+                colors = com.github.tvbox.osc.mobile.ui.settings.settingsSwitchColors(),
+            )
+        }
     }
 }
 
@@ -730,11 +773,13 @@ private fun SmallChip(label: String, selected: Boolean, onClick: () -> Unit) {
         fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
         color = if (selected) accent else scheme.onSurfaceVariant,
         modifier = Modifier
+            .panelInitialFocus()
+            .tvFocusHighlight(RoundedCornerShape(999.dp), scaleAmount = 1f, outlineInset = 2.dp)
             .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) accent.copy(alpha = 0.12f) else Color.Transparent)
+            .background(if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent)
             .border(
                 1.dp,
-                if (selected) accent.copy(alpha = 0.5f) else scheme.outlineVariant.copy(alpha = 0.6f),
+                if (selected) Color.White.copy(alpha = 0.35f) else scheme.outlineVariant.copy(alpha = 0.6f),
                 RoundedCornerShape(999.dp),
             )
             .clickable(onClick = onClick)
@@ -748,6 +793,8 @@ private fun PoolSwatch(brush: Brush, onClick: () -> Unit, onLongClick: () -> Uni
     Box(
         Modifier
             .size(32.dp)
+            .panelInitialFocus()
+            .tvFocusHighlight(CircleShape, scaleAmount = 1f, outlineInset = 2.dp)
             .clip(CircleShape)
             .background(brush)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
@@ -761,6 +808,8 @@ private fun AddSwatch(onClick: () -> Unit) {
     Box(
         Modifier
             .size(32.dp)
+            .panelInitialFocus()
+            .tvFocusHighlight(CircleShape, scaleAmount = 1f, outlineInset = 2.dp)
             .clip(CircleShape)
             .border(1.dp, scheme.outlineVariant, CircleShape)
             .clickable(onClick = onClick),
@@ -777,6 +826,8 @@ private fun GradientChip(stops: List<Int>, onClick: () -> Unit, onLongClick: () 
         Modifier
             .width(64.dp)
             .height(28.dp)
+            .panelInitialFocus()
+            .tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 2.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(Brush.horizontalGradient(stops.map { Color(it) }))
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
@@ -794,8 +845,10 @@ private fun FontRow(font: DanmakuFont, selected: Boolean, onClick: () -> Unit, o
     Row(
         Modifier
             .fillMaxWidth()
+            .panelInitialFocus()
+            .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) accent.copy(alpha = 0.10f) else Color.Transparent)
+            .background(if (selected) Color.White.copy(alpha = 0.10f) else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -821,7 +874,7 @@ private fun FontRow(font: DanmakuFont, selected: Boolean, onClick: () -> Unit, o
             Icon(Icons.Rounded.Check, null, tint = accent, modifier = Modifier.size(18.dp))
         }
         if (onDelete != null) {
-            IconButton(onClick = onDelete) {
+            IconButton(onClick = onDelete, modifier = Modifier.panelInitialFocus().tvHasFocusRing(CircleShape)) {
                 Icon(Icons.Rounded.Delete, "删除字体", tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
             }
         } else {

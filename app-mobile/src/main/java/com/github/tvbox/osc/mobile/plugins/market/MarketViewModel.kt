@@ -37,6 +37,9 @@ internal class MarketViewModel(application: Application) : AndroidViewModel(appl
 
     init {
         viewModelScope.launch {
+            // 启动首帧优先：目录缓存 + 已装插件扫描延后到首页站稳后，
+            // 进插件管理/市场时 refreshInstalled/refreshIfStale 会立即补，不等这里
+            kotlinx.coroutines.delay(10_000)
             val originalSource = mutableState.value.sourceUrl
             val originalGeneration = sourceGeneration
             val cache = withContext(Dispatchers.IO) { repository.cachedCatalog() }
@@ -44,8 +47,8 @@ internal class MarketViewModel(application: Application) : AndroidViewModel(appl
             // It must not hide the usable cache; only an actual source change invalidates this read.
             if (mutableState.value.catalog == null && mutableState.value.sourceUrl == originalSource && originalGeneration == sourceGeneration)
                 mutableState.update { it.copy(catalog = cache, cached = cache != null) }
-            refreshInstalledNow()
-            refreshIfStale()
+            if (installedJob?.isActive != true && !mutableState.value.hostVersionKnown) refreshInstalledNow()
+            // TV版：启动不查更新，进插件市场才 refreshIfStale
         }
     }
 

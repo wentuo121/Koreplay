@@ -46,9 +46,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -64,6 +65,9 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.RecommendItem
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModelFade
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.TvFastFocusScroll
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -84,6 +88,7 @@ internal fun EmbyPortraitHero(
     horizontalPad: Dp,
     onSelect: (Int) -> Unit,
     onOpen: (RecommendItem) -> Unit,
+    firstFocusRequester: FocusRequester? = null,
 ) {
     val c = Prism.colors
     val cardShape = RoundedCornerShape(22.dp)
@@ -114,8 +119,10 @@ internal fun EmbyPortraitHero(
         }
     }
 
-    LaunchedEffect(pager.settledPage, isDragged, items.size) {
-        if (items.size <= 1 || isDragged) return@LaunchedEffect
+    val tvUi = isTvUi()
+    LaunchedEffect(pager.settledPage, isDragged, items.size, tvUi) {
+        // 流畅版 TV：轮播不自动轮换（每 6s 整行滚动+换图+整屏重组，焦点还在别处也掉帧）；遥控左右手动换
+        if (tvUi || items.size <= 1 || isDragged) return@LaunchedEffect
         delay(HERO_AUTO_MS)
         val next = (pager.settledPage + 1) % items.size
         pager.animateScrollToPage(next, animationSpec = tween(520))
@@ -142,10 +149,11 @@ internal fun EmbyPortraitHero(
 
             Box(
                 modifier = Modifier
+                    .then(if (page == pager.settledPage && firstFocusRequester != null) Modifier.focusRequester(firstFocusRequester) else Modifier)
                     .fillMaxWidth()
                     .padding(horizontal = horizontalPad)
                     .aspectRatio(1.5f)
-                    .shadow(
+                    .tvShadow(
                         elevation = if (c.isDark) 12.dp else 16.dp,
                         shape = cardShape,
                         ambientColor = atmosphere.primaryGlow.copy(alpha = if (c.isDark) 0.25f else 0.30f),
@@ -153,12 +161,12 @@ internal fun EmbyPortraitHero(
                     )
                     .clip(cardShape)
                     .background(Color(0xFF14161F))
-                    .border(0.65.dp, Color.White.copy(alpha = if (c.isDark) 0.16f else 0.28f), cardShape)
-                    .clickable { onOpen(slide) },
+                    .tvFocusHighlight(cardShape, scaleAmount = 1f) // 流畅版 TV 焦点只描边不缩放
+                    .clickable(interactionSource = null, indication = null) { onOpen(slide) },
             ) {
                 // 16:9 原生无字高清剧照（黄金比例，零人脸过度放大裁切）
                 AsyncImage(
-                    model = rememberPicModelFade(slide.heroArtUrl()),
+                    model = rememberPicModelFade(slide.heroArtUrl(), 720),
                     contentDescription = slide.title,
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,
@@ -260,6 +268,7 @@ internal fun EmbyLandscapeHero(
     horizontalPad: Dp,
     onSelect: (Int) -> Unit,
     onOpen: (RecommendItem) -> Unit,
+    firstFocusRequester: FocusRequester? = null,
 ) {
     val configuration = LocalConfiguration.current
     val screenH = configuration.screenHeightDp
@@ -308,8 +317,10 @@ internal fun EmbyLandscapeHero(
         }
     }
 
-    LaunchedEffect(settledIndex, railState.isScrollInProgress, items.size) {
-        if (items.size <= 1 || railState.isScrollInProgress) return@LaunchedEffect
+    val tvUi = isTvUi()
+    LaunchedEffect(settledIndex, railState.isScrollInProgress, items.size, tvUi) {
+        // 流畅版 TV：同上，停自动轮换
+        if (tvUi || items.size <= 1 || railState.isScrollInProgress) return@LaunchedEffect
         delay(HERO_AUTO_MS)
         val next = (settledIndex + 1).coerceAtMost(items.size)
         railState.animateScrollToItem(next)
@@ -321,7 +332,7 @@ internal fun EmbyLandscapeHero(
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val cardWidth = ((maxWidth - horizontalPad * 2 - 14.dp) / 2).coerceAtLeast(100.dp)
-            LazyRow(
+            TvFastFocusScroll { LazyRow(
                 state = railState,
                 flingBehavior = snap,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPad).clipToBounds(),
@@ -331,9 +342,14 @@ internal fun EmbyLandscapeHero(
                 itemsIndexed(
                     items = loopItems,
                     key = { itemIndex, item -> if (itemIndex < items.size) item.id else "hero_loop_" + itemIndex + "_" + item.id },
-                ) { _, item ->
+                ) { itemIndex, item ->
                     LandscapeHeroTile(
                         item = item,
+                        // 循环复制卡 TV 不可聚焦：右键落上去、滚动重置销毁它时焦点就丢了
+                        focusable = itemIndex < items.size || !tvUi,
+                        modifier = if (itemIndex == settledIndex && firstFocusRequester != null) {
+                            Modifier.focusRequester(firstFocusRequester)
+                        } else Modifier,
                         height = stageH,
                         width = cardWidth,
                         atmosphere = atmosphere,
@@ -341,7 +357,7 @@ internal fun EmbyLandscapeHero(
                         onClick = { onOpen(item) },
                     )
                 }
-            }
+            } }
         }
 
         Spacer(Modifier.height(10.dp))
@@ -361,6 +377,8 @@ private fun LandscapeHeroTile(
     atmosphere: PrismAtmosphere,
     tabletLandscape: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    focusable: Boolean = true,
 ) {
     val c = Prism.colors
     val cardShape = RoundedCornerShape(20.dp)
@@ -369,10 +387,10 @@ private fun LandscapeHeroTile(
     val isDouban = item.doubanRating != null && item.doubanRating > 0
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .width(width)
             .height(height)
-            .shadow(
+            .tvShadow(
                 elevation = if (c.isDark) 11.dp else 16.dp,
                 shape = cardShape,
                 ambientColor = atmosphere.primaryGlow.copy(alpha = if (c.isDark) 0.22f else 0.26f),
@@ -380,11 +398,11 @@ private fun LandscapeHeroTile(
             )
             .clip(cardShape)
             .background(Color(0xFF12151E))
-            .border(0.7.dp, Color.White.copy(alpha = if (c.isDark) 0.16f else 0.32f), cardShape)
-            .clickable(onClick = onClick),
+            .tvFocusHighlight(cardShape, scaleAmount = 1f) // 流畅版 TV 焦点只描边不缩放
+            .clickable(interactionSource = null, indication = null, enabled = focusable, onClick = onClick),
     ) {
         AsyncImage(
-            model = rememberPicModelFade(item.heroArtUrl()),
+            model = rememberPicModelFade(item.heroArtUrl(), 720),
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopCenter,
@@ -437,7 +455,7 @@ private fun EmbyHeroLogoOrTitle(item: RecommendItem, landscape: Boolean) {
     var logoFailed by remember(item.id, logo) { mutableStateOf(false) }
     if (logo.isNotEmpty() && !logoFailed) {
         AsyncImage(
-            model = rememberPicModelFade(logo),
+            model = rememberPicModelFade(logo, 400),
             contentDescription = item.title,
             contentScale = ContentScale.Fit,
             alignment = Alignment.BottomStart,
@@ -486,10 +504,11 @@ private fun EmbyDotIndicators(
     ) {
         repeat(count) { i ->
             val active = i == activeIndex
-            val w by animateDpAsState(if (active) 18.dp else 5.dp, spring(0.76f, 440f), label = "embyDot")
+            val w = if (isTvUi()) (if (active) 18.dp else 5.dp) else animateDpAsState(if (active) 18.dp else 5.dp, spring(0.76f, 440f), label = "embyDot").value // 流畅版 TV 指示点不做宽度动画
             Box(
                 modifier = Modifier
-                    .clickable { onSelect(i) }
+                    // TV 指示点纯展示：不可聚焦、不吃方向键（旧 clickable 让下键先落到小点上）
+                    .then(if (isTvUi()) Modifier else Modifier.clickable(interactionSource = null, indication = null) { onSelect(i) })
                     .padding(horizontal = if (portrait) 3.dp else 0.dp, vertical = if (portrait) 6.dp else 0.dp)
                     .height(4.dp)
                     .width(w)

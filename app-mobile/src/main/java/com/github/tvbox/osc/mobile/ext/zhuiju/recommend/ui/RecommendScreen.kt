@@ -1,6 +1,10 @@
 package com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ui
 
 import androidx.activity.compose.BackHandler
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.TvFastFocusScroll
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.focusGroup
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
@@ -48,13 +52,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.EntryDef
-import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.RecommendCatalog
 import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.RecommendItem
 import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfDef
 import com.github.tvbox.osc.mobile.ext.zhuiju.recommend.ShelfStyle
@@ -67,6 +73,7 @@ import com.github.tvbox.osc.mobile.ui.adaptive.tabContentPadding
 import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
+import kotlinx.coroutines.delay
 
 /**
  * 追剧推荐页 · 原生浅/深双主题自适应 Emby 影院画廊：
@@ -91,7 +98,7 @@ fun RecommendScreen(
         setAppNavigationHidden(activeShelf != null)
     }
 
-    val openItem: (RecommendItem) -> Unit = { item ->
+    val openItem: (RecommendItem) -> Unit = remember(onOpenTmdbDetail, onOpenSearch) { { item ->
         val id = item.tmdbId
         if (id != null && id > 0) {
             onOpenTmdbDetail(id, item.isMovie)
@@ -114,7 +121,7 @@ fun RecommendScreen(
             )
             onOpenTmdbDetail(syntheticId, item.isMovie)
         }
-    }
+    } }
 
     PrismThemeScope {
         val c = Prism.colors
@@ -131,7 +138,7 @@ fun RecommendScreen(
         if (activeShelf != null) lastShelf = activeShelf
 
         SystemBarIconClaim(lightIcons = c.isDark)
-        val motionFactor = LocalThemeConfig.current.motion.factor
+        val motionFactor = if (com.github.tvbox.osc.mobile.ui.theme.isTvUi()) 0f else LocalThemeConfig.current.motion.factor // 流畅版 TV 关覆盖层淡入淡出
 
         val activeHero = vm.bannerItems.getOrNull(vm.bannerIndex)
         val atmosphere = rememberPrismAtmosphere(activeHero?.heroArtUrl())
@@ -142,17 +149,39 @@ fun RecommendScreen(
             animationSpec = tween(((if (activeShelf != null) 180f else 160f) * motionFactor).toInt()),
             label = "recommendHomeAlpha",
         )
-        Box(Modifier.fillMaxSize().background(c.canvas)) {
+        // 进推荐页焦点落第一个图（横幅首卡）：页面变可见且横幅数据就绪、列表在顶部、
+        // 页内尚无焦点时才落；等一拍让详情/二级页返回的焦点恢复先走，恢复成功（页内有焦点）就不抢
+        val firstHeroFocus = remember { FocusRequester() }
+        var pageHasFocus by remember { mutableStateOf(false) }
+        val pageVisible = com.github.tvbox.osc.mobile.ui.LocalPageVisible.current
+        val bannerReady = vm.bannerItems.isNotEmpty() || vm.hotError.isNotEmpty()
+        LaunchedEffect(pageVisible, bannerReady, activeShelf) {
+            if (!pageVisible || !bannerReady || activeShelf != null) return@LaunchedEffect
+            if (!com.github.tvbox.osc.mobile.ui.theme.isTvUi()) return@LaunchedEffect
+            delay(380)
+            if (pageHasFocus) return@LaunchedEffect
+            if (listState.firstVisibleItemIndex != 0) return@LaunchedEffect
+            if (com.github.tvbox.osc.mobile.ui.navigation.hasPendingTvNavFocus()) return@LaunchedEffect
+            runCatching { firstHeroFocus.requestFocus() }
+        }
+
+        Box(
+            Modifier.fillMaxSize().background(c.canvas)
+                .onFocusChanged { pageHasFocus = it.hasFocus },
+        ) {
             // 一级页常驻内存：从任意二级页返回时 100% 保留纵向滚动、各横向行滚动与轮播进度（零跳回顶部）
             PullToRefreshBox(
                 isRefreshing = vm.bannerLoading && vm.bannerItems.isNotEmpty(),
                 onRefresh = { vm.loadAll(force = true) },
-                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = homeAlpha.value },
+                // 二级页打开时一级页仍在下层组合：阻断焦点进入，方向键不许逃到被盖住的卡上
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = homeAlpha.value }
+                    .focusGroup()
+                    .focusProperties { if (activeShelf != null) onEnter = { FocusRequester.Cancel } },
             ) {
                 Box(Modifier.fillMaxSize()) {
                     EmbyAmbientBackdrop(atmosphere)
 
-                    LazyColumn(
+                    TvFastFocusScroll { LazyColumn(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
@@ -172,6 +201,7 @@ fun RecommendScreen(
                                     horizontalPad = horizontalPad,
                                     onSelect = vm::selectBanner,
                                     onOpen = openItem,
+                                    firstFocusRequester = firstHeroFocus,
                                 )
                             } else {
                                 EmbyPortraitHero(
@@ -182,6 +212,7 @@ fun RecommendScreen(
                                     horizontalPad = horizontalPad,
                                     onSelect = vm::selectBanner,
                                     onOpen = openItem,
+                                    firstFocusRequester = firstHeroFocus,
                                 )
                             }
                         }
@@ -190,19 +221,21 @@ fun RecommendScreen(
                             item(key = "error") {
                                 Box(
                                     modifier = Modifier
+                                        .focusRequester(firstHeroFocus)
+                                        .tvFocusHighlight(RoundedCornerShape(16.dp), scaleAmount = 1f)
                                         .fillMaxWidth()
                                         .padding(horizontal = horizontalPad, vertical = 48.dp)
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(c.surface)
                                         .border(0.6.dp, c.hairline, RoundedCornerShape(16.dp))
-                                        .clickable { vm.loadAll(force = true) }
+                                        .clickable(interactionSource = null, indication = null) { vm.loadAll(force = true) }
                                         .padding(24.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text(vm.hotError, color = c.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                                         Spacer(Modifier.height(6.dp))
-                                        Text("轻触重试", color = c.gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(if (com.github.tvbox.osc.mobile.ui.theme.isTvUi()) "按确认键重试" else "轻触重试", color = c.gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -296,12 +329,12 @@ fun RecommendScreen(
                                 }
                             }
                         }
-                    }
+                    } }
                 }
             }
 
             // 二级页作为独立覆盖层渲染，返回时零重建一级页，丝滑淡出回到原滚动位置
-            BackHandler(enabled = activeShelf != null) { activeShelf = null }
+            BackHandler(enabled = com.github.tvbox.osc.mobile.ui.LocalPageVisible.current && activeShelf != null) { activeShelf = null }
             AnimatedVisibility(
                 visible = activeShelf != null,
                 enter = if (motionFactor > 0f) fadeIn(tween((180f * motionFactor).toInt().coerceAtLeast(1))) else EnterTransition.None,
@@ -357,7 +390,7 @@ private fun EmbyShelfSection(
         Spacer(Modifier.height(12.dp))
 
         if (items == null) {
-            LazyRow(
+            TvFastFocusScroll { LazyRow(
                 contentPadding = PaddingValues(horizontal = horizontalPad),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -366,14 +399,14 @@ private fun EmbyShelfSection(
                     ShelfStyle.STORY_STILL -> items(2) { PrismShimmer(Modifier.width(stillWidth).aspectRatio(16f / 9f), RoundedCornerShape(14.dp)) }
                     else -> items(4) { PrismShimmer(Modifier.width(posterWidth).aspectRatio(2f / 3f), RoundedCornerShape(13.dp)) }
                 }
-            }
+            } }
             return
         }
 
         when (def.style) {
             ShelfStyle.LOGO_BACKDROP -> {
                 val cardW = backdropWidth
-                LazyRow(
+                TvFastFocusScroll { LazyRow(
                     state = rowState,
                     flingBehavior = snap,
                     contentPadding = PaddingValues(horizontal = horizontalPad),
@@ -382,11 +415,11 @@ private fun EmbyShelfSection(
                     itemsIndexed(items, key = { idx, it -> "${def.key}_${idx}_${it.id}" }) { _, item ->
                         EmbyLogoBackdropCard(item = item, width = cardW, onClick = { onOpen(item) })
                     }
-                }
+                } }
             }
             ShelfStyle.PURE_POSTER -> {
                 val cardW = posterWidth
-                LazyRow(
+                TvFastFocusScroll { LazyRow(
                     state = rowState,
                     contentPadding = PaddingValues(horizontal = horizontalPad),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -394,11 +427,11 @@ private fun EmbyShelfSection(
                     itemsIndexed(items, key = { idx, it -> "${def.key}_${idx}_${it.id}" }) { _, item ->
                         EmbyPurePosterCard(item = item, width = cardW, onClick = { onOpen(item) })
                     }
-                }
+                } }
             }
             ShelfStyle.STORY_STILL -> {
                 val cardW = stillWidth
-                LazyRow(
+                TvFastFocusScroll { LazyRow(
                     state = rowState,
                     flingBehavior = snap,
                     contentPadding = PaddingValues(horizontal = horizontalPad),
@@ -407,7 +440,7 @@ private fun EmbyShelfSection(
                     itemsIndexed(items, key = { idx, it -> "${def.key}_${idx}_${it.id}" }) { _, item ->
                         EmbyStoryStillCard(item = item, width = cardW, onClick = { onOpen(item) })
                     }
-                }
+                } }
             }
             else -> Unit
         }
@@ -435,7 +468,7 @@ private fun CompanyUniverseSection(
         if (windowLayout().portrait) {
             PortraitBrandShowcase(companies, backdrops, horizontalPad, company = true, onOpen = onOpenCompany)
         } else {
-        LazyRow(
+        TvFastFocusScroll { LazyRow(
             contentPadding = PaddingValues(horizontal = horizontalPad),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -446,7 +479,7 @@ private fun CompanyUniverseSection(
                     onClick = { onOpenCompany(entry) },
                 )
             }
-        }
+        } }
         }
     }
 }
@@ -469,7 +502,7 @@ private fun TheaterDeckSection(
             horizontalPad = horizontalPad,
         )
         Spacer(Modifier.height(12.dp))
-        LazyRow(
+        TvFastFocusScroll { LazyRow(
             contentPadding = PaddingValues(horizontal = horizontalPad),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -480,7 +513,7 @@ private fun TheaterDeckSection(
                     onClick = { onOpenDeck(deck) },
                 )
             }
-        }
+        } }
     }
 }
 
@@ -502,7 +535,7 @@ private fun CollectorDeckSection(
             horizontalPad = horizontalPad,
         )
         Spacer(Modifier.height(12.dp))
-        LazyRow(
+        TvFastFocusScroll { LazyRow(
             contentPadding = PaddingValues(horizontal = horizontalPad),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -513,7 +546,7 @@ private fun CollectorDeckSection(
                     onClick = { onOpenDeck(deck) },
                 )
             }
-        }
+        } }
     }
 }
 
@@ -538,7 +571,7 @@ private fun PrismStudiosSection(
         if (windowLayout().portrait) {
             PortraitBrandShowcase(studios, backdrops, horizontalPad, company = false, onOpen = onOpenStudio)
         } else {
-        LazyRow(
+        TvFastFocusScroll { LazyRow(
             contentPadding = PaddingValues(horizontal = horizontalPad),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -549,7 +582,7 @@ private fun PrismStudiosSection(
                     onClick = { onOpenStudio(entry) },
                 )
             }
-        }
+        } }
         }
     }
 }

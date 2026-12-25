@@ -473,7 +473,7 @@ private fun RfwHomeViewport(
         SystemUiStyle(
             top = blendBackdrop(topBackdrop, scheme.primary.copy(alpha = 0.18f).compositeOver(scheme.surface)),
             // 主题根节点写了实色背景（比如奶油色）时，导航条图标也跟着它定深浅
-            bottom = blendBackdrop(topBackdrop, scheme.surfaceContainerHigh.copy(alpha = 0.56f).compositeOver(scheme.surface)),
+            bottom = blendBackdrop(topBackdrop, Color.White.copy(alpha = 0.13f).compositeOver(scheme.surface)),
         )
     } else {
         val primary = Color(immersive.colors[0].toInt())

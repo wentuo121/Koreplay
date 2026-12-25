@@ -30,6 +30,15 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import com.github.tvbox.osc.mobile.data.CategoryItem
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 
 /** 分类超过 5 个时从分类栏下拉打开的全部分类 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -53,6 +63,11 @@ fun CategorySheet(
 ) {
     BaseThemeOverlay {
     val scheme = MaterialTheme.colorScheme
+    val sheetInitialFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(200)
+        runCatching { sheetInitialFocus.requestFocus() }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -89,6 +104,7 @@ fun CategorySheet(
                     tint = scheme.onSurfaceVariant,
                     modifier = Modifier
                         .size(22.dp)
+                        .tvFocusHighlight(androidx.compose.foundation.shape.CircleShape)
                         .clickable(onClick = onDismiss),
                 )
             }
@@ -111,12 +127,15 @@ fun CategorySheet(
                     horizontalArrangement = Arrangement.spacedBy(spacing),
                     verticalArrangement = Arrangement.spacedBy(spacing),
                 ) {
-                    classes.forEach { item ->
+                    classes.forEachIndexed { index, item ->
                         CategoryCell(
                             item = item,
                             selected = item.id == selectedTypeId,
                             width = cellWidth,
                             onClick = { onPick(item.id) },
+                            modifier = if (item.id == selectedTypeId ||
+                                (classes.none { it.id == selectedTypeId } && index == 0)
+                            ) Modifier.focusRequester(sheetInitialFocus) else Modifier,
                         )
                     }
                 }
@@ -132,17 +151,20 @@ private fun CategoryCell(
     selected: Boolean,
     width: androidx.compose.ui.unit.Dp,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    var cellFocused by remember { mutableStateOf(false) }
     Box(
-        Modifier
+        modifier
             .width(width)
             .height(46.dp)
+            .onFocusChanged { cellFocused = it.isFocused }
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) scheme.primaryContainer else scheme.surface)
+            .background(if (cellFocused) Color.White else if (selected) scheme.primaryContainer else scheme.surface)
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) scheme.primary else scheme.outlineVariant,
+                color = if (cellFocused) Color.Transparent else if (selected) scheme.primary else scheme.outlineVariant,
                 shape = RoundedCornerShape(10.dp),
             )
             .clickable(onClick = onClick)
@@ -152,8 +174,8 @@ private fun CategoryCell(
         Text(
             text = item.name,
             fontSize = 14.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            color = if (selected) scheme.primary else scheme.onSurface,
+            fontWeight = if (selected || cellFocused) FontWeight.Bold else FontWeight.Normal,
+            color = if (cellFocused) Color(0xFF141433) else if (selected) scheme.primary else scheme.onSurface,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,

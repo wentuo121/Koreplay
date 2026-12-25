@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.live
 
 import com.github.tvbox.osc.mobile.ui.adaptive.adaptivePage
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -195,13 +196,13 @@ fun LiveConfigScreen(onBack: () -> Unit, onSaved: () -> Unit) {
                 title = { Text("删除直播源") },
                 text = { Text("确定要删除「${entry.name}」吗？") },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = {
                         LiveConfigStore.delete(entry.id)
                         deleting = null
                         Toast.makeText(context, "已删除直播源", Toast.LENGTH_SHORT).show()
                     }) { Text("删除", color = MaterialTheme.colorScheme.error) }
                 },
-                dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
+                dismissButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { deleting = null }) { Text("取消") } },
             )
         }
     }
@@ -286,7 +287,7 @@ private fun ConfigCard(
                 )
             }
             if (hasVariants) {
-                IconButton(onClick = onToggleExpand) {
+                IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), onClick = onToggleExpand) {
                     Icon(
                         if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         if (expanded) "收起子配置" else "展开子配置",
@@ -295,7 +296,7 @@ private fun ConfigCard(
                 }
             }
             Box {
-                IconButton(onClick = { menu = true }) {
+                IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), onClick = { menu = true }) {
                     Icon(Icons.Rounded.MoreVert, "更多", tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 }
                 BaseThemeOverlay {

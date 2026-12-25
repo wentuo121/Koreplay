@@ -1,14 +1,18 @@
 package com.github.tvbox.osc.mobile.ui.modern
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
 import android.content.res.Configuration
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,8 +36,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
@@ -48,6 +53,9 @@ import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.SearchUiState
 import com.github.tvbox.osc.mobile.data.SearchViewModel
 import com.github.tvbox.osc.mobile.data.VodItem
+import com.github.tvbox.osc.mobile.ui.search.TvPinyinKeyboard
+import com.github.tvbox.osc.mobile.ui.search.isTvDevice
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import com.orhanobut.hawk.Hawk
 
 internal const val KeySideBySide = "mobile_search_side_by_side"
@@ -69,8 +77,14 @@ fun ModernSearchScreen(vm: SearchViewModel, onBack: () -> Unit, onOpenItem: (Vod
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
+    val tv = isTvDevice()
+    // 方案C蜂蜜骨架（仅TV）：左拼音键盘、右结果区常驻分栏，键盘不再占上半屏；
+    // 出结果焦点落第一张海报（ResultsPane 的 tvFocusFirst），左键经来源栏回键盘改词，右键回结果。
+    val tvUi = isTvUi()
+    val keyboardFocus = remember { FocusRequester() }
+    val firstCardFocus = remember { FocusRequester() }
     LaunchedEffect(state.hasKeyword) {
-        if (!state.hasKeyword) runCatching { focusRequester.requestFocus() }
+        if (!state.hasKeyword && !tv) runCatching { focusRequester.requestFocus() }
     }
     // 一发起搜索就收键盘，结果直接可点
     LaunchedEffect(state.searching) {
@@ -101,8 +115,9 @@ fun ModernSearchScreen(vm: SearchViewModel, onBack: () -> Unit, onOpenItem: (Vod
                 placeholder = "搜索影片、剧集、综艺",
                 modifier = Modifier.weight(1f),
                 onSearch = submit,
-                onClear = vm::clearInput,
+                onClear = { vm.clearInput() },
                 focusRequester = focusRequester,
+                readOnly = tv,
             )
             if (state.input.isNotBlank()) {
                 Text(
@@ -115,9 +130,24 @@ fun ModernSearchScreen(vm: SearchViewModel, onBack: () -> Unit, onOpenItem: (Vod
             } else {
                 Spacer(Modifier.width(6.dp))
             }
+            if (tvUi && state.hasKeyword) {
+                Text(
+                    "改词",
+                    color = palette.onAccent,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(palette.accent)
+                        .modernClick { runCatching { keyboardFocus.requestFocus() } }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+            }
             ModernIconButton(ModernIcons.Filter, "指定搜索源", onClick = { showFilter = true }, filled = false, iconSize = 20.dp)
             if (state.hasKeyword && state.tabs.isNotEmpty()) {
-                if (landscape) {
+                if (landscape && !tvUi) {
                     ModernIconButton(
                         if (sideBySide) ModernIcons.ListRows else com.github.tvbox.osc.mobile.ui.player.CinemaIcons.Aspect,
                         if (sideBySide) "切换到上下布局" else "切换到左右布局",
@@ -138,14 +168,41 @@ fun ModernSearchScreen(vm: SearchViewModel, onBack: () -> Unit, onOpenItem: (Vod
                 )
             }
         }
-        Box(Modifier.fillMaxSize()) {
-            when {
-                !state.hasKeyword && landscape -> ModernTrendingLandscape(state, vm) { confirmClear = true }
-                !state.hasKeyword -> ModernTrendingPortrait(state, vm) { confirmClear = true }
-                landscape && !sideBySide -> ModernResultsStacked(state, vm, onOpenItem)
-                else -> ModernResultsSplit(state, vm, onOpenItem, landscape)
+        // 右侧内容（TV 时是键盘右边的结果区；手机/平板保持原整宽）
+        val content: @Composable () -> Unit = {
+            Box(Modifier.fillMaxSize()) {
+                when {
+                    // TV 右栏较窄，热搜用竖排滚动版，不再套横屏双栏挤压
+                    !state.hasKeyword && tvUi -> ModernTrendingPortrait(state, vm) { confirmClear = true }
+                    !state.hasKeyword && landscape -> ModernTrendingLandscape(state, vm) { confirmClear = true }
+                    !state.hasKeyword -> ModernTrendingPortrait(state, vm) { confirmClear = true }
+                    // TV 固定蜂蜜分栏：来源栏 176dp + 海报网格，不再上下堆叠
+                    tvUi -> ModernResultsSplit(state, vm, onOpenItem, landscape = true, tvFocusFirst = true, firstCardFocus = firstCardFocus, leftExitFocus = keyboardFocus)
+                    landscape && !sideBySide -> ModernResultsStacked(state, vm, onOpenItem, tvFocusFirst = false)
+                    else -> ModernResultsSplit(state, vm, onOpenItem, landscape, tvFocusFirst = false)
+                }
+                if (state.showSuggestions) ModernSuggestions(state, vm)
             }
-            if (state.showSuggestions) ModernSuggestions(state, vm)
+        }
+        if (tvUi) {
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.width(348.dp).fillMaxHeight()) {
+                    // weight(1f) 给键盘有界高度（扣除下方提示行），键盘按此反算键高整键盘可见
+                    Box(Modifier.weight(1f).focusRequester(keyboardFocus).focusGroup().focusProperties { right = firstCardFocus }) {
+                        TvPinyinKeyboard(input = state.input, onInput = vm::onInput, onSubmit = submit)
+                    }
+                    Text(
+                        "左键回键盘改词 · 右键回结果",
+                        color = palette.tertiary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 16.dp, top = 2.dp),
+                    )
+                }
+                Box(Modifier.width(0.6.dp).fillMaxHeight().background(palette.separator))
+                Box(Modifier.weight(1f).fillMaxHeight().focusGroup()) { content() }
+            }
+        } else {
+            content()
         }
     }
 
@@ -173,13 +230,14 @@ private fun ModernSuggestions(state: SearchUiState, vm: SearchViewModel) {
         Box(
             Modifier
                 .fillMaxSize()
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { vm.hideSuggestions() },
+                .pointerInput(Unit) {
+                    detectTapGestures { vm.hideSuggestions() }
+                },
         ) {
             Column(
                 Modifier
                     .padding(horizontal = 12.dp)
                     .fillMaxWidth()
-                    .shadow(16.dp, RoundedCornerShape(16.dp), ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.22f))
                     .clip(RoundedCornerShape(16.dp))
                     .background(androidx.compose.material3.MaterialTheme.colorScheme.surface)
                     .heightIn(max = 400.dp)

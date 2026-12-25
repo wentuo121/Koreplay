@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.data.live
 
 import android.os.SystemClock
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.tvbox.osc.util.HawkConfig
@@ -9,6 +10,7 @@ import com.orhanobut.hawk.Hawk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,6 +18,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** 状态快照只整体替换（copy），内部集合构造后不改，标稳定让子组件能按参数跳过重组 */
+@Immutable
 data class LiveUiState(
     val loading: Boolean = false,
     val error: String = "",
@@ -511,13 +515,22 @@ class LiveViewModel : ViewModel() {
         }
         _state.update { it.copy(epgLoading = true, programs = emptyList()) }
         epgJob = viewModelScope.launch {
-            // 快速连续换台时不为每一台都发 EPG 请求
-            delay(800)
-            val programs = withContext(Dispatchers.IO) {
-                LiveEpg.fetch(channel, tagName, LiveConfigStore.current?.epg.orEmpty())
+            // 快速连续换台时不为每一台都发 EPG 请求；300ms 足够合并连按，
+            // 原 800ms 让每次换台节目单至少多等半秒多
+            delay(300)
+            // 今天先到先发布：原版七天串行请求全回来才出节目单，
+            // 弱网时转圈几秒到十几秒，期间导航全程陪跑掉帧。
+            // 过去六天随后后台补齐再发布一次（日期切换/回看不受影响）。
+            val session = LiveEpg.session(channel, tagName, LiveConfigStore.current?.epg.orEmpty())
+            val today = withContext(Dispatchers.IO) { session.today { isActive } }
+            if (!isActive || _state.value.channel?.name != channel.name) return@launch
+            if (today.isNotEmpty()) {
+                _state.update { it.copy(epgLoading = false, programs = today) }
             }
+            val all = withContext(Dispatchers.IO) { session.rest(today) { isActive } }
+                ?: return@launch // 已换台取消：不发布、不缓存半成品
             if (_state.value.channel?.name != channel.name) return@launch
-            _state.update { it.copy(epgLoading = false, programs = programs) }
+            _state.update { it.copy(epgLoading = false, programs = all) }
         }
     }
 

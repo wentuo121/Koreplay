@@ -3,6 +3,8 @@
 package com.github.tvbox.osc.mobile.plugins.manager
 
 import android.content.ClipData
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
@@ -189,7 +191,7 @@ internal fun PluginManagerScreen(
                     onBack = if (canReturn) onBack else null,
                     compact = landscape,
                 ) {
-                    TextButton(onClick = inspect, enabled = !checking) {
+                    TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = inspect, enabled = !checking) {
                         if (checking) {
                             CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = colors.primary)
                             Spacer(Modifier.width(6.dp))

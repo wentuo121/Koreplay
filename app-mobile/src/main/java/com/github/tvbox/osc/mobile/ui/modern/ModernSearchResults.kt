@@ -3,6 +3,7 @@ package com.github.tvbox.osc.mobile.ui.modern
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,6 +29,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,28 +47,34 @@ import com.github.tvbox.osc.api.ApiConfig
 import com.github.tvbox.osc.mobile.data.SearchUiState
 import com.github.tvbox.osc.mobile.data.SearchViewModel
 import com.github.tvbox.osc.mobile.data.VodItem
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.TvFastFocusScroll
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
+import com.github.tvbox.osc.mobile.ui.component.tvImageFocusRing
 
 /** 左栏站源 + 右侧结果（竖屏，横屏选了左右布局时同样） */
 @Composable
-internal fun ModernResultsSplit(state: SearchUiState, vm: SearchViewModel, onOpenItem: (VodItem) -> Unit, landscape: Boolean) {
+internal fun ModernResultsSplit(state: SearchUiState, vm: SearchViewModel, onOpenItem: (VodItem) -> Unit, landscape: Boolean, tvFocusFirst: Boolean = false, firstCardFocus: FocusRequester? = null, leftExitFocus: FocusRequester? = null) {
     if (state.searching && state.aggregated.isEmpty()) return ModernSpinner()
     if (state.tabs.isEmpty()) return NoResults()
     Row(Modifier.fillMaxSize()) {
-        Column(Modifier.width(if (landscape) 156.dp else 120.dp).fillMaxHeight()) {
-            LazyColumn(contentPadding = PaddingValues(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 100.dp)) {
+        Column(Modifier.width(if (landscape) 176.dp else 120.dp).fillMaxHeight().then(if (tvFocusFirst) Modifier.focusGroup() else Modifier)) {
+            TvFastFocusScroll { LazyColumn(contentPadding = PaddingValues(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 100.dp)) {
                 itemsIndexed(state.tabs) { index, (key, name) ->
-                    SourceRailRow(state, index, key, name) { vm.selectTab(index) }
+                    SourceRailRow(state, index, key, name, leftExitFocus) { vm.selectTab(index) }
                 }
-            }
+            } }
         }
         Box(Modifier.width(0.6.dp).fillMaxHeight().background(modernPalette().separator))
-        Box(Modifier.weight(1f)) { ResultsPane(state, vm, onOpenItem, columns = if (landscape) 3 else 2, adaptive = landscape) }
+        Box(Modifier.weight(1f).then(if (tvFocusFirst) Modifier.focusGroup() else Modifier)) { ResultsPane(state, vm, onOpenItem, columns = if (landscape) 3 else 2, adaptive = landscape, tvFocusFirst = tvFocusFirst, firstCardFocus = firstCardFocus, leftExitFocus = leftExitFocus) }
     }
 }
 
 /** 横屏上下布局：顶部一行站源胶囊 + 下方结果 */
 @Composable
-internal fun ModernResultsStacked(state: SearchUiState, vm: SearchViewModel, onOpenItem: (VodItem) -> Unit) {
+internal fun ModernResultsStacked(state: SearchUiState, vm: SearchViewModel, onOpenItem: (VodItem) -> Unit, tvFocusFirst: Boolean = false) {
     if (state.searching && state.aggregated.isEmpty()) return ModernSpinner()
     if (state.tabs.isEmpty()) return NoResults()
     Column(Modifier.fillMaxSize()) {
@@ -84,7 +96,7 @@ internal fun ModernResultsStacked(state: SearchUiState, vm: SearchViewModel, onO
                 )
             }
         }
-        Box(Modifier.weight(1f)) { ResultsPane(state, vm, onOpenItem, columns = 4, adaptive = true) }
+        Box(Modifier.weight(1f)) { ResultsPane(state, vm, onOpenItem, columns = 4, adaptive = true, tvFocusFirst = tvFocusFirst) }
     }
 }
 
@@ -95,7 +107,7 @@ private fun tabStatus(state: SearchUiState, key: String): Pair<Boolean, Int> {
 }
 
 @Composable
-private fun SourceRailRow(state: SearchUiState, index: Int, key: String, name: String, onClick: () -> Unit) {
+private fun SourceRailRow(state: SearchUiState, index: Int, key: String, name: String, leftExitFocus: FocusRequester? = null, onClick: () -> Unit) {
     val palette = modernPalette()
     val selected = state.selectedTab == index
     val isAll = key == SearchViewModel.ALL_SOURCE
@@ -106,26 +118,21 @@ private fun SourceRailRow(state: SearchUiState, index: Int, key: String, name: S
         Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp)
+            .then(if (leftExitFocus != null) Modifier.focusProperties { left = leftExitFocus } else Modifier)
             .modernClick(pressed = 0.97f, onClick = onClick)
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
             .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (isAll) {
-                Icon(ModernIcons.Layers, contentDescription = null, tint = if (selected) palette.accent else palette.secondary, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(5.dp))
-            }
-            Text(
-                name,
-                color = if (selected) palette.accent else palette.label,
-                fontSize = 14.sp,
-                lineHeight = 18.sp,
-                fontWeight = if (selected || isAll) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text(
+            name,
+            color = if (selected) palette.accent else palette.label,
+            fontSize = 14.5.sp,
+            lineHeight = 19.sp,
+            fontWeight = if (selected || isAll) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         when {
             loading -> Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 SmallSpinner()
@@ -142,12 +149,23 @@ private fun SourceRailRow(state: SearchUiState, index: Int, key: String, name: S
 }
 
 @Composable
-private fun ResultsPane(state: SearchUiState, vm: SearchViewModel, onOpenItem: (VodItem) -> Unit, columns: Int, adaptive: Boolean) {
+private fun ResultsPane(state: SearchUiState, vm: SearchViewModel, onOpenItem: (VodItem) -> Unit, columns: Int, adaptive: Boolean, tvFocusFirst: Boolean = false, firstCardFocus: FocusRequester? = null, leftExitFocus: FocusRequester? = null) {
     val tab = state.tabs.getOrNull(state.selectedTab) ?: return NoResults("请选择站源")
     val (key, _) = tab
     val isAll = key == SearchViewModel.ALL_SOURCE
     val items = if (isAll) state.aggregated else state.entryOf(key)?.items.orEmpty()
     val loading = !isAll && state.entryOf(key)?.loading == true
+    // TV 出结果焦点落第一张海报（换站源不抢焦点）
+    val ownFirstCardFocus = remember { FocusRequester() }
+    val firstCardFocus = firstCardFocus ?: ownFirstCardFocus
+    val firstCardModifier = Modifier.focusRequester(firstCardFocus)
+        .then(if (leftExitFocus != null) Modifier.focusProperties { left = leftExitFocus } else Modifier)
+    LaunchedEffect(state.keyword, items.isNotEmpty(), tvFocusFirst) {
+        if (tvFocusFirst && items.isNotEmpty()) {
+            kotlinx.coroutines.delay(350)
+            runCatching { firstCardFocus.requestFocus() }
+        }
+    }
     when {
         loading -> ModernSpinner()
         items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -158,19 +176,19 @@ private fun ResultsPane(state: SearchUiState, vm: SearchViewModel, onOpenItem: (
                 actions = { ModernButton("重试", onClick = { vm.search() }, prominent = false, height = 38.dp) },
             )
         }
-        state.resultViewMode == 1 -> LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 108.dp)) {
+        state.resultViewMode == 1 -> TvFastFocusScroll { LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 108.dp)) {
             items(items.size) { index ->
                 val item = items[index]
-                ResultRow(item, showSource = isAll) { onOpenItem(item) }
+                ResultRow(item, showSource = isAll, modifier = if (index == 0) firstCardModifier else Modifier) { onOpenItem(item) }
             }
-        }
+        } }
         else -> BoxWithConstraints(Modifier.fillMaxSize()) {
             val gridColumns = if (adaptive) {
                 com.github.tvbox.osc.mobile.ui.adaptive.adaptiveColumns(
                     maxWidth - 24.dp, 150.dp, 10.dp, min = columns, max = 10,
                 )
             } else columns
-            LazyVerticalGrid(
+            TvFastFocusScroll { LazyVerticalGrid(
                 columns = GridCells.Fixed(gridColumns),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 108.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -179,26 +197,29 @@ private fun ResultsPane(state: SearchUiState, vm: SearchViewModel, onOpenItem: (
             ) {
                 items(items.size) { index ->
                     val item = items[index]
-                    ModernPosterCard(item, caption = if (isAll) sourceName(item).orEmpty() else null, onClick = { onOpenItem(item) })
+                    ModernPosterCard(item, modifier = if (index == 0) firstCardModifier else Modifier, caption = if (isAll) sourceName(item).orEmpty() else null, onClick = { onOpenItem(item) })
                 }
-            }
+            } }
         }
     }
 }
 
 @Composable
-private fun ResultRow(item: VodItem, showSource: Boolean, onClick: () -> Unit) {
+private fun ResultRow(item: VodItem, showSource: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val palette = modernPalette()
+    var focused by remember { mutableStateOf(false) }
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
+            .onFocusChanged { focused = it.hasFocus }
             .padding(bottom = 8.dp)
-            .modernClick(pressed = 0.98f, onClick = onClick)
+            .modernClick(pressed = 0.98f, highlight = false, onClick = onClick)
             .clip(RoundedCornerShape(14.dp))
-            .background(palette.card)
             .padding(10.dp),
     ) {
-        ModernPoster(item.pic, item.name, Modifier.size(width = 66.dp, height = 88.dp).clip(RoundedCornerShape(9.dp)))
+        ModernPoster(item.pic, item.name, Modifier.size(width = 66.dp, height = 88.dp)
+            .tvImageFocusRing(RoundedCornerShape(9.dp), focused)
+            .clip(RoundedCornerShape(9.dp)))
         Spacer(Modifier.width(12.dp))
         // 最少与海报等高、内容多时自然撑开；备注胶囊压在底部，不会再被裁掉一半
         Column(Modifier.weight(1f).heightIn(min = 88.dp), verticalArrangement = Arrangement.SpaceBetween) {

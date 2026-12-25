@@ -58,7 +58,8 @@ internal fun BrandLogo(
         }
         logoUrl?.let { url ->
             AsyncImage(
-                model = url,
+                // w500 原图给小 Logo 位解码浪费：按 256px 封顶，与其它推荐图一致
+                model = com.github.tvbox.osc.mobile.ui.image.rememberPicModelFade(url, 256),
                 contentDescription = shelf.title,
                 contentScale = ContentScale.Fit,
                 colorFilter = tint?.let { ColorFilter.tint(it) },

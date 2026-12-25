@@ -33,6 +33,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.testTag
@@ -45,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.Episode
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.mobile.data.EpisodeMeta
 import com.github.tvbox.osc.mobile.data.EpisodeDisplayMode
 import com.github.tvbox.osc.mobile.data.PlaySource
@@ -60,10 +64,11 @@ import com.github.tvbox.osc.mobile.ui.modern.modernPalette
 import com.github.tvbox.osc.mobile.ui.player.EpisodeNameOverlay
 import com.github.tvbox.osc.mobile.ui.player.episodeRangeLabel
 import com.github.tvbox.osc.mobile.ui.player.rememberSelectionRowState
+import com.github.tvbox.osc.mobile.ui.component.tvImageFocusRing
 
 /** 小标题 + 计数 + 一行横滑胶囊（线路、画质共用）；左右边距放进列表里，滑动贴边 */
 @Composable
-private fun ChipSection(title: String, count: String?, modifier: Modifier, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+private fun ChipSection(title: String, count: String?, modifier: Modifier, selectedIndex: Int = -1, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     val palette = modernPalette()
     val shade = if (palette.glass && palette.dark) TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.7f), blurRadius = 8f)) else TextStyle.Default
     Column(modifier.fillMaxWidth()) {
@@ -73,6 +78,8 @@ private fun ChipSection(title: String, count: String?, modifier: Modifier, conte
         }
         Spacer(Modifier.height(8.dp))
         LazyRow(
+            // 选中胶囊滚进视口，组入口焦点请求器才挂得上
+            state = rememberSelectionRowState(selectedIndex),
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             content = content,
@@ -81,14 +88,15 @@ private fun ChipSection(title: String, count: String?, modifier: Modifier, conte
 }
 
 @Composable
-internal fun ModernSourceSelector(sources: List<PlaySource>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    ChipSection("线路", "${sources.size} 条", modifier) {
+internal fun ModernSourceSelector(sources: List<PlaySource>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, selectedFocusRequester: FocusRequester? = null) {
+    ChipSection("线路", "${sources.size} 条", modifier, selectedIndex = selected) {
         items(sources.size) { index ->
             val source = sources[index]
             ModernChip(
                 label = source.flag.ifBlank { "线路${index + 1}" },
                 selected = index == selected,
                 onClick = { onSelect(index) },
+                modifier = if (index == selected && selectedFocusRequester != null) Modifier.focusRequester(selectedFocusRequester) else Modifier,
                 height = 34.dp,
                 trailing = if (source.episodes.isEmpty()) ({
                     Icon(Icons.Rounded.WarningAmber, contentDescription = "无剧集", tint = Color(0xFFFF9F0A), modifier = Modifier.size(14.dp))
@@ -99,10 +107,13 @@ internal fun ModernSourceSelector(sources: List<PlaySource>, selected: Int, onSe
 }
 
 @Composable
-internal fun ModernQualitySelector(qualities: List<QualityItem>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    ChipSection("画质", null, modifier) {
+internal fun ModernQualitySelector(qualities: List<QualityItem>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, selectedFocusRequester: FocusRequester? = null) {
+    ChipSection("画质", null, modifier, selectedIndex = selected) {
         items(qualities.size) { index ->
-            ModernChip(qualities[index].name, index == selected, onClick = { onSelect(index) }, height = 34.dp)
+            ModernChip(
+                qualities[index].name, index == selected, onClick = { onSelect(index) }, height = 34.dp,
+                modifier = if (index == selected && selectedFocusRequester != null) Modifier.focusRequester(selectedFocusRequester) else Modifier,
+            )
         }
     }
 }
@@ -201,34 +212,37 @@ internal fun ModernEpisodeHeader(
 internal fun ModernEpisodeCell(
     episode: Episode, index: Int, label: String, selected: Boolean, compact: Boolean,
     playing: () -> Boolean, onClick: () -> Unit,
+    cellHeight: androidx.compose.ui.unit.Dp = if (compact) 38.dp else 46.dp,
 ) {
     val palette = modernPalette()
     val shape = RoundedCornerShape(10.dp)
     // 长按看完整集名
     var fullName by remember { mutableStateOf<String?>(null) }
+    var cellFocused by remember { mutableStateOf(false) }
     fullName?.let { EpisodeNameOverlay("第 ${index + 1} 集", it) { fullName = null } }
     Row(
         Modifier
             .fillMaxWidth()
-            .height(if (compact) 38.dp else 46.dp)
+            .height(cellHeight)
+            .onFocusChanged { cellFocused = it.isFocused }
             .modernClick(
                 pressed = 0.94f,
                 onLongClick = { fullName = episode.name.ifBlank { "第${index + 1}集" } },
                 onClick = onClick,
             )
             .clip(shape)
-            .background(if (selected) palette.accent else palette.fill)
+            .background(if (cellFocused) Color.White else palette.fill)
             .padding(horizontal = if (compact) 6.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (compact) Arrangement.Center else Arrangement.Start,
     ) {
         if (selected && compact) {
-            EqualizerBars(palette.onAccent, playing = playing())
+            EqualizerBars(palette.accent, playing = playing())
             Spacer(Modifier.width(5.dp))
         }
         Text(
             label,
-            color = if (selected) palette.onAccent else palette.label,
+            color = if (cellFocused) Color(0xFF141433) else if (selected) palette.accent else palette.label,
             fontSize = 13.5.sp,
             lineHeight = 16.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
@@ -238,7 +252,7 @@ internal fun ModernEpisodeCell(
             modifier = (if (compact) Modifier else Modifier.weight(1f))
                 .then(if (selected && !compact) Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 30.dp) else Modifier),
         )
-        if (selected && !compact) EqualizerBars(palette.onAccent, playing = playing())
+        if (selected && !compact) EqualizerBars(palette.accent, playing = playing())
     }
 }
 
@@ -264,17 +278,22 @@ internal fun ModernEpisodeCard(
 ) {
     val palette = modernPalette()
     val shape = RoundedCornerShape(12.dp)
+    var focused by remember { mutableStateOf(false) }
     Row(
         Modifier
             .fillMaxWidth()
-            .modernClick(pressed = 0.98f, onClick = onClick)
+            .onFocusChanged { focused = it.hasFocus }
+            .modernClick(pressed = 0.98f, highlight = false, onClick = onClick)
             .clip(shape)
             .background(if (selected) palette.accentSoft else palette.fill)
             .then(if (selected) Modifier.border(1.dp, palette.accent.copy(alpha = 0.6f), shape) else Modifier)
             .padding(7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(width = 104.dp, height = 58.dp).clip(RoundedCornerShape(8.dp))) {
+        // 焦点框只包剧照图，不包标题/简介；选中底色+边框保留在整行（与焦点框不同层）
+        Box(Modifier.size(width = 104.dp, height = 58.dp)
+            .tvImageFocusRing(RoundedCornerShape(8.dp), focused)
+            .clip(RoundedCornerShape(8.dp))) {
             ModernPoster(still, imageDescription, Modifier.fillMaxSize(), iconSize = 18.dp)
             if (selected) {
                 Row(

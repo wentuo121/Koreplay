@@ -4,7 +4,6 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -43,6 +42,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -72,9 +72,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -84,6 +85,8 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -91,6 +94,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -115,11 +123,20 @@ import com.github.tvbox.osc.mobile.data.HistoryItem
 import com.github.tvbox.osc.mobile.data.LibraryViewModel
 import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
+import com.github.tvbox.osc.mobile.ui.component.drawTvFocusOutline
+import com.github.tvbox.osc.mobile.ui.component.tvCenteredVerticalMove
+import com.github.tvbox.osc.mobile.ui.component.TvFastFocusScroll
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.tvFocusMemoryRegister
 import com.github.tvbox.osc.mobile.ui.adaptive.windowLayout
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.settings.SettingsFormDialog
 import com.github.tvbox.osc.mobile.ui.settings.SettingsTint
+import com.github.tvbox.osc.mobile.ui.search.isTvDevice
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.Collator
 import java.util.Calendar
 import java.util.Locale
@@ -199,8 +216,194 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
     }
     BackHandler(enabled = editing) { editing = false; selected = emptySet() }
     BackHandler(enabled = !editing && searching) { query = "" }
+    val chain = remember { LibraryFocusChain() }
+    val shelfVisible = !searching && filter == HistoryFilter.All && watching.size >= 2
+    ClaimLibraryInitialFocus(chain, heroVisible, all.isEmpty())
+
+    // ---- TV 上下焦点链：懒网格里屏外行没组合，几何焦点搜索落不到、也回不去。
+    // 上下键全部显式接管：先把目标行滚进视口，再落焦（和站点选择/选集同一套中间焦点规则）。
+    // 状态用普通 holder 不用 mutableState：焦点每移一格不触发整页重组。
+    val focusScope = rememberCoroutineScope()
+    val posterRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val gridColumns = remember { intArrayOf(0) }
+    val pendingPoster = remember { intArrayOf(-1) }
+    val lastPoster = remember { intArrayOf(-1) }
+    // 焦点移动只保留最新一记：连按时旧协程的滚动/重试落焦直接取消，
+    // 不逐记排队滚中间行、不把焦点拽回旧卡
+    val focusJob = remember { arrayOfNulls<Job>(1) }
+    LaunchedEffect(gridState) {
+        var lastWidth = -1
+        snapshotFlow {
+            gridState.layoutInfo.let {
+                it.viewportSize.width to (it.visibleItemsInfo.maxOfOrNull { v -> v.column + 1 } ?: 0)
+            }
+        }.collect { (width, cols) ->
+            // 列数从已组合行里量（自适应列宽算不准）；窗口变宽/旋转时重置，平时只增不减
+            // （只剩末行残行可见时量到的列数偏小，不能覆盖真值）
+            if (width != lastWidth) { lastWidth = width; gridColumns[0] = cols }
+            else if (cols > gridColumns[0]) gridColumns[0] = cols
+        }
+    }
+    fun toolbarGridIndex() = (if (heroVisible) 1 else 0) + (if (shelfVisible) 1 else 0)
+    fun posterGridIndex(flat: Int): Int {
+        var idx = toolbarGridIndex() + 1 + if (visible.isEmpty()) 1 else 0
+        var rest = flat
+        for (section in sections) {
+            if (rest < section.items.size) return idx + 1 + rest
+            idx += 1 + section.items.size
+            rest -= section.items.size
+        }
+        return idx
+    }
+    fun focusAfterScroll(requester: FocusRequester?, gridIndex: Int?, topFraction: Float = 0.30f) {
+        if (requester == null) return
+        focusJob[0]?.cancel()
+        focusJob[0] = focusScope.launch {
+            if (gridIndex != null) {
+                if (gridIndex == 0) gridState.scrollToItem(0) else {
+                    val vp = gridState.layoutInfo.viewportEndOffset - gridState.layoutInfo.viewportStartOffset
+                    gridState.scrollToItem(gridIndex, -(vp * topFraction).toInt())
+                }
+            }
+            // 滚完立即落焦（旧版固定等 30ms，每记按键白等一帧多）；没组合好才重试
+            if (!runCatching { requester.requestFocus() }.getOrDefault(false)) {
+                delay(40)
+                runCatching { requester.requestFocus() }
+            }
+        }
+    }
+    fun focusPoster(flat: Int) {
+        val item = visible.getOrNull(flat) ?: return
+        val requester = posterRequesters.getOrPut(item.key) { FocusRequester() }
+        pendingPoster[0] = flat
+        focusJob[0]?.cancel()
+        focusJob[0] = focusScope.launch {
+            val vp = gridState.layoutInfo.viewportEndOffset - gridState.layoutInfo.viewportStartOffset
+            gridState.scrollToItem(posterGridIndex(flat), -(vp * 0.30f).toInt())
+            if (pendingPoster[0] != flat) return@launch
+            if (!runCatching { requester.requestFocus() }.getOrDefault(false)) {
+                delay(40)
+                if (pendingPoster[0] == flat) runCatching { requester.requestFocus() }
+            }
+            if (pendingPoster[0] == flat) pendingPoster[0] = -1
+        }
+    }
+    fun movePoster(from: Int, delta: Int): Boolean {
+        val cols = gridColumns[0]
+        if (cols <= 0) return false
+        val base = if (pendingPoster[0] >= 0) pendingPoster[0] else from
+        // 按段分行：段头占满整行，下一段从新行起，不能拿 flat/cols 硬除。
+        // 算术定位段/行/列（旧版每记按键把全表 chunked 成行列表，历史多时白分配）
+        var sectionStart = 0
+        var target = -1
+        var atTop = false
+        var atBottom = false
+        for ((secIdx, section) in sections.withIndex()) {
+            val size = section.items.size
+            if (base in sectionStart until sectionStart + size) {
+                val local = base - sectionStart
+                val rowInSection = local / cols
+                val colIdx = local % cols
+                val rowsInSection = (size + cols - 1) / cols
+                val targetRow = rowInSection + delta
+                target = when {
+                    targetRow in 0 until rowsInSection ->
+                        sectionStart + minOf(targetRow * cols + colIdx, size - 1)
+                    targetRow < 0 -> {
+                        val prev = sections.getOrNull(secIdx - 1)
+                        if (prev == null) { atTop = true; -1 } else {
+                            val prevStart = sectionStart - prev.items.size
+                            val prevLastRowStart = prevStart +
+                                ((prev.items.size - 1) / cols) * cols
+                            minOf(prevLastRowStart + colIdx, sectionStart - 1)
+                        }
+                    }
+                    else -> {
+                        val next = sections.getOrNull(secIdx + 1)
+                        if (next == null) { atBottom = true; -1 }
+                        else minOf(sectionStart + size + colIdx, sectionStart + size + next.items.size - 1)
+                    }
+                }
+                break
+            }
+            sectionStart += size
+        }
+        when {
+            target >= 0 -> focusPoster(target)
+            atTop -> {
+                pendingPoster[0] = -1
+                focusAfterScroll(chain.toolbarFirst, toolbarGridIndex(), 0.22f)
+            }
+            atBottom -> {
+                pendingPoster[0] = -1
+                if (editing) focusAfterScroll(chain.dockFirst, null)
+                // 已在最底行且非管理模式：停住，不让焦点逃到顶栏/导航
+            }
+            else -> return false
+        }
+        return true
+    }
+    fun movePosterHorizontal(from: Int, delta: Int): Boolean {
+        // 历史海报墙原来没接左右键：行首/行尾靠几何搜索会逃到顶栏/多选坞
+        val base = if (pendingPoster[0] >= 0) pendingPoster[0] else from
+        val target = base + delta
+        if (target !in visible.indices) return true
+        val requester = posterRequesters.getOrPut(visible[target].key) { FocusRequester() }
+        if (!runCatching { requester.requestFocus() }.getOrDefault(false)) focusPoster(target)
+        return true
+    }
+    fun moveFromHeroButtons(delta: Int): Boolean {
+        if (delta < 0) focusAfterScroll(chain.back, null)
+        else if (shelfVisible) focusAfterScroll(chain.shelfFirst, toolbarGridIndex() - 1, 0.22f)
+        else focusAfterScroll(chain.toolbarFirst, toolbarGridIndex(), 0.22f)
+        return true
+    }
+    fun moveFromHeroSide(delta: Int): Boolean {
+        // 主视觉海报叠层/轮换圆点：上回「继续播放」，下进货架/工具条
+        if (delta < 0) focusAfterScroll(chain.heroPrimary, 0)
+        else if (shelfVisible) focusAfterScroll(chain.shelfFirst, toolbarGridIndex() - 1, 0.22f)
+        else focusAfterScroll(chain.toolbarFirst, toolbarGridIndex(), 0.22f)
+        return true
+    }
+    fun moveFromShelf(delta: Int): Boolean {
+        if (delta < 0) {
+            if (heroVisible) focusAfterScroll(chain.heroPrimary, 0) else focusAfterScroll(chain.back, null)
+        } else focusAfterScroll(chain.toolbarFirst, toolbarGridIndex(), 0.22f)
+        return true
+    }
+    fun moveFromToolbar(delta: Int): Boolean {
+        if (delta < 0) {
+            when {
+                shelfVisible -> focusAfterScroll(chain.shelfFirst, toolbarGridIndex() - 1, 0.22f)
+                heroVisible -> focusAfterScroll(chain.heroPrimary, 0)
+                else -> focusAfterScroll(chain.back, null)
+            }
+        } else if (visible.isNotEmpty()) focusPoster(0)
+        else if (editing) focusAfterScroll(chain.dockFirst, null)
+        return true
+    }
+    fun moveFromTopBar(delta: Int): Boolean {
+        if (delta < 0) return true
+        val last = lastPoster[0]
+        // 从海报墙深处跳到顶栏后，下键回原来那张海报，不把人扔回主视觉重走一遍
+        if (last in visible.indices && gridState.firstVisibleItemIndex > toolbarGridIndex()) focusPoster(last)
+        else when {
+            heroVisible -> focusAfterScroll(chain.heroPrimary, 0)
+            shelfVisible -> focusAfterScroll(chain.shelfFirst, toolbarGridIndex() - 1, 0.22f)
+            else -> focusAfterScroll(chain.toolbarFirst, toolbarGridIndex(), 0.22f)
+        }
+        return true
+    }
+    fun moveFromDock(delta: Int): Boolean {
+        if (delta < 0 && visible.isNotEmpty()) {
+            focusPoster(lastPoster[0].takeIf { it in visible.indices } ?: visible.lastIndex)
+        }
+        return true
+    }
 
     CinemaScaffold(
+        chain = chain,
+        downFromTopBar = if (all.isEmpty()) chain.back else if (heroVisible) chain.heroPrimary else if (shelfVisible) chain.shelfFirst else chain.toolbarFirst,
         title = "播放历史",
         subtitle = when {
             editing -> if (selected.isEmpty()) "点选要删除的记录" else "已选 ${selected.size} 条记录"
@@ -222,6 +425,8 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
         totalCount = visible.size,
         onSelectAll = { selected = if (selected.size >= visible.size) emptySet() else visible.mapTo(HashSet()) { it.key } },
         onDeleteSelected = { pendingDelete = all.filter { it.key in selected } },
+        onTopBarVerticalMove = { moveFromTopBar(it) },
+        onDockVerticalMove = { moveFromDock(it) },
         empty = {
             Column(
                 modifier = Modifier.horizontalSafePadding().padding(horizontal = 24.dp).verticalScroll(rememberScrollState()),
@@ -233,7 +438,7 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
             }
         },
     ) { m ->
-        LazyVerticalGrid(
+        TvFastFocusScroll { LazyVerticalGrid(
             state = gridState,
             columns = if (m.fixedColumns > 0) GridCells.Fixed(m.fixedColumns) else GridCells.Adaptive(m.cell),
             modifier = Modifier.fillMaxSize().horizontalSafePadding(),
@@ -248,19 +453,21 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
                         gridState = gridState,
                         pool = pool,
                         index = heroAt,
-                        autoPlay = !editing,
+                        autoPlay = !editing, // TV 也轮播：慢速 12s、无淡入瞬切、焦点在叠层/圆点时暂停（见 CinemaHero tvCarousel）
+                        tvCarousel = isTvDevice(),
                         onIndex = { heroIndex = it },
                         keyOf = { it.key },
                         picOf = { it.vodInfo.pic },
                         nameOf = { it.vodInfo.name },
                         onOpenFront = { if (!editing) onOpenHistory(it) },
                         modifier = Modifier.bleed(m.gutter),
+                        onVerticalMove = { moveFromHeroSide(it) },
                     ) { item ->
-                        HistoryHeroInfo(item, m, onPlay = { onOpenHistory(item) }, onDelete = { pendingDelete = listOf(item) })
+                        HistoryHeroInfo(item, m, chain, downTarget = if (shelfVisible) chain.shelfFirst else chain.toolbarFirst, onPlay = { onOpenHistory(item) }, onDelete = { pendingDelete = listOf(item) }, onVerticalMove = { moveFromHeroButtons(it) })
                     }
                 }
             }
-            if (!searching && filter == HistoryFilter.All && watching.size >= 2) {
+            if (shelfVisible) {
                 item(key = "upnext", span = FullSpan, contentType = "shelf") {
                     Column(Modifier.bleed(m.gutter)) {
                         SectionHeader("继续观看", "还没看完的", "${watching.size} 部", Modifier.padding(horizontal = m.gutter), top = 6.dp)
@@ -270,7 +477,13 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
                             horizontalArrangement = Arrangement.spacedBy(if (m.compact) 14.dp else 18.dp),
                         ) {
                             items(watching, key = { "u:" + it.key }) { item ->
-                                UpNextCard(item, m.compact, onClick = { if (editing) toggle(item) else onOpenHistory(item) })
+                                UpNextCard(
+                                    item, m.compact,
+                                    modifier = (if (item.key == watching.first().key) Modifier.focusRequester(chain.shelfFirst)
+                                        .focusProperties { up = chain.heroPrimary; down = chain.toolbarFirst } else Modifier)
+                                        .libraryVerticalMove { moveFromShelf(it) },
+                                    onClick = { if (editing) toggle(item) else onOpenHistory(item) },
+                                )
                             }
                         }
                     }
@@ -287,7 +500,13 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
                     )
                 }
                 LibraryToolbar(m, top = if (heroVisible) 8.dp else 4.dp, stats = stats, showCompactStats = true) {
-                    SegmentRow(HistoryFilter.entries.map { it to "${it.label}  ${all.count(it.accept)}" }, filter, { filter = it })
+                    SegmentRow(
+                        HistoryFilter.entries.map { it to "${it.label}  ${all.count(it.accept)}" }, filter, { filter = it },
+                        firstModifier = Modifier.focusRequester(chain.toolbarFirst).focusProperties {
+                            up = if (shelfVisible) chain.shelfFirst else if (heroVisible) chain.heroPrimary else chain.back
+                        },
+                        onVerticalMove = { moveFromToolbar(it) },
+                    )
                 }
             }
             if (visible.isEmpty()) {
@@ -295,11 +514,17 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
                     NoResults(if (searching) "没有找到「${query.trim()}」" else "这个筛选下没有记录")
                 }
             }
+            var sectionStart = 0
             sections.forEach { section ->
+                val start = sectionStart
+                sectionStart += section.items.size
                 item(key = "h:" + section.label, span = FullSpan, contentType = "header") {
                     SectionHeader(section.label, section.hint, "${section.items.size} 部")
                 }
-                items(section.items, key = { "r:" + it.key }, contentType = { "poster" }) { item ->
+                items(section.items.size, key = { "r:" + section.items[it].key }, contentType = { "poster" }) { pos ->
+                    val item = section.items[pos]
+                    val flat = start + pos
+                    val isFirstPoster = flat == 0
                     val finished = item.hasProgress && !item.inProgress
                     PosterCard(
                         pic = item.vodInfo.pic,
@@ -310,7 +535,12 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
                         selected = item.key in selected,
                         onClick = { if (editing) toggle(item) else onOpenHistory(item) },
                         onLongClick = { if (editing) toggle(item) else startEdit(item) },
-                        modifier = Modifier.animateItem(),
+                        modifier = (if (isTvDevice()) Modifier else Modifier.animateItem()) // 流畅版 TV 关网格位移动画
+                            .focusRequester(posterRequesters.getOrPut(item.key) { FocusRequester() })
+                            .libraryVerticalMove { delta -> movePoster(flat, delta) }
+                            .libraryHorizontalMove { delta -> movePosterHorizontal(flat, delta) }
+                            .then(if (isFirstPoster) Modifier.focusProperties { up = chain.toolbarFirst } else Modifier),
+                        onFocused = { lastPoster[0] = flat },
                     ) {
                         if (finished) {
                             GlassBadge("已看完", Icons.Rounded.Check, Modifier.align(Alignment.TopStart).padding(8.dp))
@@ -333,7 +563,7 @@ internal fun CinemaHistoryScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpe
                     }
                 }
             }
-        }
+        } }
     }
 
     if (confirmClear) {
@@ -378,9 +608,10 @@ internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOp
     var query by rememberSaveable { mutableStateOf("") }
     var editing by rememberSaveable { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
-    var heroIndex by rememberSaveable { mutableIntStateOf(0) }
     var confirmClear by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<List<FavoriteItem>>(emptyList()) }
+    // D 版大图当前那部：只在大图 item 里读，货架焦点移动只重组大图，不重组整页网格
+    val heroKeyState = rememberSaveable { mutableStateOf<String?>(null) }
 
     val all = remember(state.favorites) { state.favorites.sortedByDescending { it.updateTime } }
     val sources = remember(all) {
@@ -394,17 +625,12 @@ internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOp
         all.filter { (source == null || it.sourceLabel == source) && matches(it.name, query) }
             .let { list -> if (byName) list.sortedWith(compareBy(collator) { f: FavoriteItem -> clean(f.name) }) else list }
     }
-    val sections = remember(visible, byName) {
-        if (byName) listOf(DaySection("", "", visible)) else groupByDay(visible) { it.updateTime }
-    }
-    val pool = remember(all) { all.take(HeroMax) }
     val freshKeys = remember(all) {
         val now = System.currentTimeMillis()
         all.take(3).filter { now - it.updateTime < 3 * 86_400_000L }.mapTo(HashSet()) { it.key }
     }
-    val heroAt = if (pool.isEmpty()) 0 else heroIndex.mod(pool.size)
-    val heroVisible = pool.isNotEmpty() && !searching
-    // 数据晚到 / 清空搜索后主视觉才插到最前面：列表会按 key 停在原来那一项，这里拉回顶部让主视觉露出来
+    val heroVisible = all.isNotEmpty() && !searching
+    // 数据晚到 / 清空搜索后大图才插到最前面：列表会按 key 停在原来那一项，这里拉回顶部让大图露出来
     var heroShown by rememberSaveable { mutableStateOf(heroVisible) }
     LaunchedEffect(heroVisible) {
         if (heroVisible && !heroShown) gridState.scrollToItem(0)
@@ -425,15 +651,155 @@ internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOp
     }
     BackHandler(enabled = editing) { editing = false; selected = emptySet() }
     BackHandler(enabled = !editing && searching) { query = "" }
+    val chain = remember { LibraryFocusChain() }
+    // 片库（按站源）下沉到货架之后：D 版首屏只有大图 + 全部收藏货架，功能不丢
+    val shelfVisible = !searching && sources.size >= 2
+    // 焦点先落大图「查看详情」，下键进货架
+    ClaimLibraryInitialFocus(chain, heroVisible, all.isEmpty())
+
+    // ---- TV 上下焦点链：懒网格里屏外行没组合，几何焦点搜索落不到、也回不去。
+    // 上下键全部显式接管：先把目标行滚进视口，再落焦（和站点选择/选集同一套中间焦点规则）。
+    // 状态用普通 holder 不用 mutableState：焦点每移一格不触发整页重组。
+    val focusScope = rememberCoroutineScope()
+    val posterRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val gridColumns = remember { intArrayOf(0) }
+    val pendingPoster = remember { intArrayOf(-1) }
+    val lastPoster = remember { intArrayOf(-1) }
+    // 焦点移动只保留最新一记：连按时旧协程的滚动/重试落焦直接取消，
+    // 不逐记排队滚中间行、不把焦点拽回旧卡
+    val focusJob = remember { arrayOfNulls<Job>(1) }
+    LaunchedEffect(gridState) {
+        var lastWidth = -1
+        snapshotFlow {
+            gridState.layoutInfo.let {
+                it.viewportSize.width to (it.visibleItemsInfo.maxOfOrNull { v -> v.column + 1 } ?: 0)
+            }
+        }.collect { (width, cols) ->
+            // 列数从已组合行里量（自适应列宽算不准）；窗口变宽/旋转时重置，平时只增不减
+            // （只剩末行残行可见时量到的列数偏小，不能覆盖真值）
+            if (width != lastWidth) { lastWidth = width; gridColumns[0] = cols }
+            else if (cols > gridColumns[0]) gridColumns[0] = cols
+        }
+    }
+    fun headerGridIndex() = if (heroVisible) 1 else 0
+    fun posterGridIndex(flat: Int) = headerGridIndex() + 1 + flat
+    fun sourcesGridIndex() = headerGridIndex() + 1 + maxOf(visible.size, 1)
+    fun focusAfterScroll(requester: FocusRequester?, gridIndex: Int?, topFraction: Float = 0.30f) {
+        if (requester == null) return
+        focusJob[0]?.cancel()
+        focusJob[0] = focusScope.launch {
+            if (gridIndex != null) {
+                if (gridIndex == 0) gridState.scrollToItem(0) else {
+                    val vp = gridState.layoutInfo.viewportEndOffset - gridState.layoutInfo.viewportStartOffset
+                    gridState.scrollToItem(gridIndex, -(vp * topFraction).toInt())
+                }
+            }
+            // 滚完立即落焦（旧版固定等 30ms，每记按键白等一帧多）；没组合好才重试
+            if (!runCatching { requester.requestFocus() }.getOrDefault(false)) {
+                delay(40)
+                runCatching { requester.requestFocus() }
+            }
+        }
+    }
+    fun focusPoster(flat: Int) {
+        val item = visible.getOrNull(flat) ?: return
+        val requester = if (flat == 0) chain.firstPoster else posterRequesters.getOrPut(item.key) { FocusRequester() }
+        pendingPoster[0] = flat
+        focusJob[0]?.cancel()
+        focusJob[0] = focusScope.launch {
+            val vp = gridState.layoutInfo.viewportEndOffset - gridState.layoutInfo.viewportStartOffset
+            gridState.scrollToItem(posterGridIndex(flat), -(vp * 0.30f).toInt())
+            if (pendingPoster[0] != flat) return@launch
+            if (!runCatching { requester.requestFocus() }.getOrDefault(false)) {
+                delay(40)
+                if (pendingPoster[0] == flat) runCatching { requester.requestFocus() }
+            }
+            if (pendingPoster[0] == flat) pendingPoster[0] = -1
+        }
+    }
+    fun movePoster(from: Int, delta: Int): Boolean {
+        val cols = gridColumns[0]
+        if (cols <= 0) return false
+        val base = if (pendingPoster[0] >= 0) pendingPoster[0] else from
+        val rowIdx = base / cols
+        val colIdx = base % cols
+        val lastRow = if (visible.isEmpty()) -1 else (visible.size - 1) / cols
+        when (val targetRow = rowIdx + delta) {
+            in 0..lastRow -> focusPoster(minOf(targetRow * cols + colIdx, visible.lastIndex))
+            else -> {
+                pendingPoster[0] = -1
+                if (targetRow < 0) {
+                    // 货架首行上键先到排序行，再上键回大图详情
+                    focusAfterScroll(chain.toolbarFirst, headerGridIndex(), 0.22f)
+                } else if (editing) focusAfterScroll(chain.dockFirst, null)
+                else if (shelfVisible) focusAfterScroll(chain.shelfFirst, sourcesGridIndex(), 0.22f)
+                // 已在最底行且无片库/非管理：停住，不让焦点逃到顶栏/导航
+            }
+        }
+        return true
+    }
+    fun movePosterHorizontal(from: Int, delta: Int): Boolean {
+        val base = if (pendingPoster[0] >= 0) pendingPoster[0] else from
+        val target = base + delta
+        if (target !in visible.indices) return true // 到头停住，不让焦点逃到顶栏/导航
+        // 目标已组合（同行可见）直接落焦不滚屏；屏外（跨行）才走滚动落焦
+        val item = visible[target]
+        val requester = if (target == 0) chain.firstPoster else posterRequesters.getOrPut(item.key) { FocusRequester() }
+        if (!runCatching { requester.requestFocus() }.getOrDefault(false)) focusPoster(target)
+        return true
+    }
+    fun moveFromHeroButtons(delta: Int): Boolean {
+        if (delta < 0) focusAfterScroll(chain.back, null)
+        else if (visible.isNotEmpty()) focusPoster(0)
+        else focusAfterScroll(chain.toolbarFirst, headerGridIndex(), 0.22f)
+        return true
+    }
+    fun moveFromToolbar(delta: Int): Boolean {
+        if (delta < 0) {
+            if (heroVisible) focusAfterScroll(chain.heroPrimary, 0) else focusAfterScroll(chain.back, null)
+        } else if (visible.isNotEmpty()) focusPoster(0)
+        else if (editing) focusAfterScroll(chain.dockFirst, null)
+        else if (shelfVisible) focusAfterScroll(chain.shelfFirst, sourcesGridIndex(), 0.22f)
+        return true
+    }
+    fun moveFromShelf(delta: Int): Boolean {
+        if (delta < 0) {
+            if (visible.isNotEmpty()) focusPoster(lastPoster[0].takeIf { it in visible.indices } ?: visible.lastIndex)
+            else if (heroVisible) focusAfterScroll(chain.heroPrimary, 0)
+        } else if (editing) focusAfterScroll(chain.dockFirst, null)
+        return true
+    }
+    fun moveFromTopBar(delta: Int): Boolean {
+        if (delta < 0) return true
+        val last = lastPoster[0]
+        // 从货架深处跳到顶栏后，下键回原来那张海报，不把人扔回大图重走一遍
+        if (last in visible.indices && gridState.firstVisibleItemIndex > headerGridIndex()) focusPoster(last)
+        else when {
+            heroVisible -> focusAfterScroll(chain.heroPrimary, 0)
+            else -> focusAfterScroll(chain.toolbarFirst, headerGridIndex(), 0.22f)
+        }
+        return true
+    }
+    fun moveFromDock(delta: Int): Boolean {
+        if (delta < 0) {
+            val last = lastPoster[0]
+            if (last in visible.indices) focusPoster(last)
+            else if (shelfVisible) focusAfterScroll(chain.shelfFirst, sourcesGridIndex(), 0.22f)
+            else if (visible.isNotEmpty()) focusPoster(visible.lastIndex)
+        }
+        return true
+    }
 
     CinemaScaffold(
+        chain = chain,
+        downFromTopBar = if (all.isEmpty()) chain.back else if (heroVisible) chain.heroPrimary else chain.toolbarFirst,
         title = "我的收藏",
         subtitle = when {
             editing -> if (selected.isEmpty()) "点选要移除的影片" else "已选 ${selected.size} 部"
             all.isEmpty() -> "在详情页点按爱心，喜欢的影片会出现在这里"
             else -> "${all.size} 部影片 · 来自 ${sources.size} 个站源"
         },
-        ambient = if (heroVisible) pool[heroAt].pic else visible.firstOrNull()?.pic,
+        ambient = null,
         gridState = gridState,
         heroVisible = heroVisible,
         isEmpty = all.isEmpty(),
@@ -448,9 +814,11 @@ internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOp
         totalCount = visible.size,
         onSelectAll = { selected = if (selected.size >= visible.size) emptySet() else visible.mapTo(HashSet()) { it.key } },
         onDeleteSelected = { pendingDelete = all.filter { it.key in selected } },
+        onTopBarVerticalMove = { moveFromTopBar(it) },
+        onDockVerticalMove = { moveFromDock(it) },
         empty = { CinemaEmpty(Icons.Rounded.FavoriteBorder, "还没有收藏", "在详情页点按爱心，\n喜欢的影片会收进这面海报墙") },
     ) { m ->
-        LazyVerticalGrid(
+        TvFastFocusScroll { LazyVerticalGrid(
             state = gridState,
             columns = if (m.fixedColumns > 0) GridCells.Fixed(m.fixedColumns) else GridCells.Adaptive(m.cell),
             modifier = Modifier.fillMaxSize().horizontalSafePadding(),
@@ -460,24 +828,97 @@ internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOp
         ) {
             if (heroVisible) {
                 item(key = "hero", span = FullSpan, contentType = "hero") {
-                    CinemaHero(
-                        m = m,
-                        gridState = gridState,
-                        pool = pool,
-                        index = heroAt,
-                        autoPlay = !editing,
-                        onIndex = { heroIndex = it },
-                        keyOf = { it.key },
-                        picOf = { it.pic },
-                        nameOf = { it.name },
-                        onOpenFront = { if (!editing) open(it) },
-                        modifier = Modifier.bleed(m.gutter),
-                    ) { item ->
-                        FavoriteHeroInfo(item, all.size, m, onOpen = { open(item) }, onDelete = { pendingDelete = listOf(item) })
+                    // 选中哪部大图就换哪部：瞬切、无轮播、无模糊、无动画
+                    val heroKey by heroKeyState
+                    val heroIndex = all.indexOfFirst { it.key == heroKey }.takeIf { it >= 0 } ?: 0
+                    val heroItem = all[heroIndex]
+                    val behind = (1..2).mapNotNull { step ->
+                        if (all.size > step) all[(heroIndex + step) % all.size] else null
                     }
+                    FavoriteDHero(
+                        item = heroItem,
+                        behind = behind,
+                        index = heroIndex,
+                        total = all.size,
+                        m = m,
+                        chain = chain,
+                        modifier = Modifier.bleed(m.gutter),
+                        onOpen = { if (!editing) open(heroItem) },
+                        onDelete = { pendingDelete = listOf(heroItem) },
+                        onVerticalMove = { moveFromHeroButtons(it) },
+                    )
                 }
             }
-            if (!searching && sources.size >= 2) {
+            item(key = "shelfHeader", span = FullSpan, contentType = "toolbar") {
+                val scheme = MaterialTheme.colorScheme
+                Row(
+                    Modifier.fillMaxWidth().padding(top = if (heroVisible) 20.dp else 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        when {
+                            searching -> "搜索结果"
+                            source != null -> source!!
+                            else -> "全部收藏"
+                        },
+                        fontSize = 23.sp, fontWeight = FontWeight.ExtraBold,
+                        color = scheme.onBackground, letterSpacing = (-0.3).sp, maxLines = 1,
+                    )
+                    if (!m.compact) {
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            if (searching || source != null) "共 ${visible.size} 部" else "左右选片 · 下翻还有更多",
+                            fontSize = 13.sp, color = scheme.onSurfaceVariant, maxLines = 1,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    source?.let { s ->
+                        ClosableChip(s, onClose = { source = null }, onVerticalMove = { moveFromToolbar(it) })
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    SegmentRow(
+                        listOf(false to "最近添加", true to "按名称"), byName, { byName = it },
+                        firstModifier = Modifier.focusRequester(chain.toolbarFirst).focusProperties {
+                            up = if (heroVisible) chain.heroPrimary else chain.back
+                            down = chain.firstPoster
+                        },
+                        onVerticalMove = { moveFromToolbar(it) },
+                    )
+                }
+            }
+            if (visible.isEmpty()) {
+                item(key = "none", span = FullSpan) {
+                    NoResults(if (searching) "没有找到「${query.trim()}」" else "这个站源下没有收藏")
+                }
+            }
+            items(visible.size, key = { visible[it].key }, contentType = { "poster" }) { flat ->
+                val item = visible[flat]
+                // 「新」只标最近加的三部（且在三天内），全是新的时不满屏都是角标
+                val fresh = item.key in freshKeys
+                PosterCard(
+                    pic = item.pic,
+                    name = item.name,
+                    title = clean(item.name),
+                    meta = listOfNotNull(item.knownSource, formatRelativeTime(item.updateTime)).joinToString(" · "),
+                    editing = editing,
+                    selected = item.key in selected,
+                    square = true,
+                    onClick = { if (editing) toggle(item) else open(item) },
+                    onLongClick = { if (editing) toggle(item) else startEdit(item) },
+                    modifier = (if (isTvDevice()) Modifier else Modifier.animateItem()) // 流畅版 TV 关网格位移动画
+                        .focusRequester(if (flat == 0) chain.firstPoster else posterRequesters.getOrPut(item.key) { FocusRequester() })
+                        .libraryVerticalMove { delta -> movePoster(flat, delta) }
+                        .libraryHorizontalMove { delta -> movePosterHorizontal(flat, delta) }
+                        .then(if (flat == 0) Modifier.focusProperties { up = chain.toolbarFirst } else Modifier),
+                    onFocused = {
+                        lastPoster[0] = flat
+                        if (!editing) heroKeyState.value = item.key
+                    },
+                ) {
+                    if (fresh && !editing) AccentBadge("新", Modifier.align(Alignment.TopStart).padding(8.dp))
+                }
+            }
+            if (shelfVisible) {
                 item(key = "sources", span = FullSpan, contentType = "shelf") {
                     Column(Modifier.bleed(m.gutter)) {
                         SectionHeader("片库", "按站源浏览", "${sources.size} 个站源", Modifier.padding(horizontal = m.gutter), top = 6.dp)
@@ -487,10 +928,20 @@ internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOp
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             item(key = "all") {
-                                CollectionCard("全部收藏", all.size, all.take(3).map { it.pic }, source == null, m.compact) { source = null }
+                                CollectionCard(
+                                    "全部收藏", all.size, all.take(3).map { it.pic }, source == null, m.compact,
+                                    square = true,
+                                    modifier = Modifier.focusRequester(chain.shelfFirst)
+                                        .focusProperties { down = chain.dockFirst }
+                                        .libraryVerticalMove { moveFromShelf(it) },
+                                ) { source = null }
                             }
                             items(sources, key = { "s:" + it.name }) { g ->
-                                CollectionCard(g.name, g.items.size, g.items.take(3).map { it.pic }, source == g.name, m.compact) {
+                                CollectionCard(
+                                    g.name, g.items.size, g.items.take(3).map { it.pic }, source == g.name, m.compact,
+                                    square = true,
+                                    modifier = Modifier.libraryVerticalMove { moveFromShelf(it) },
+                                ) {
                                     source = if (source == g.name) null else g.name
                                 }
                             }
@@ -498,53 +949,7 @@ internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOp
                     }
                 }
             }
-            item(key = "toolbar", span = FullSpan, contentType = "toolbar") {
-                val stats = remember(all, sources) {
-                    val monthStart = System.currentTimeMillis() - 30 * 86_400_000L
-                    listOf(
-                        "收藏" to "${all.size} 部",
-                        "近 30 天新增" to "${all.count { it.updateTime >= monthStart }} 部",
-                        "站源" to "${sources.count { it.name != "未知站源" }.coerceAtLeast(1)} 个",
-                    )
-                }
-                LibraryToolbar(m, top = if (heroVisible) 8.dp else 4.dp, stats = stats) {
-                    SegmentRow(listOf(false to "最近添加", true to "按名称"), byName, { byName = it })
-                    source?.let { s ->
-                        Spacer(Modifier.width(12.dp))
-                        ClosableChip(s) { source = null }
-                    }
-                }
-            }
-            if (visible.isEmpty()) {
-                item(key = "none", span = FullSpan) {
-                    NoResults(if (searching) "没有找到「${query.trim()}」" else "这个站源下没有收藏")
-                }
-            }
-            sections.forEach { section ->
-                if (section.label.isNotEmpty()) {
-                    item(key = "h:" + section.label, span = FullSpan, contentType = "header") {
-                        SectionHeader(section.label, section.hint, "${section.items.size} 部")
-                    }
-                }
-                items(section.items, key = { it.key }, contentType = { "poster" }) { item ->
-                    // 「新」只标最近加的三部（且在三天内），全是新的时不满屏都是角标
-                    val fresh = item.key in freshKeys
-                    PosterCard(
-                        pic = item.pic,
-                        name = item.name,
-                        title = clean(item.name),
-                        meta = listOfNotNull(item.knownSource, formatRelativeTime(item.updateTime)).joinToString(" · "),
-                        editing = editing,
-                        selected = item.key in selected,
-                        onClick = { if (editing) toggle(item) else open(item) },
-                        onLongClick = { if (editing) toggle(item) else startEdit(item) },
-                        modifier = Modifier.animateItem(),
-                    ) {
-                        if (fresh && !editing) AccentBadge("新", Modifier.align(Alignment.TopStart).padding(8.dp))
-                    }
-                }
-            }
-        }
+        } }
     }
 
     if (confirmClear) {
@@ -577,12 +982,274 @@ internal fun CinemaFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOp
     }
 }
 
+/**
+ * 收藏 D 版影院大图：左侧信息 + 右侧海报叠层（主海报白框在前，后两张只露边）。
+ * 静态实色面板、方角、无阴影、无轮播、无模糊；货架选中哪部这里就瞬切哪部。
+ * 叠层不可聚焦，焦点只在「查看详情 / 取消」两颗按钮上，下键进货架。
+ */
+@Composable
+private fun FavoriteDHero(
+    item: FavoriteItem,
+    behind: List<FavoriteItem>,
+    index: Int,
+    total: Int,
+    m: CinemaMetrics,
+    chain: LibraryFocusChain,
+    modifier: Modifier = Modifier,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+    onVerticalMove: (Int) -> Boolean,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(m.topInset + m.heroHeight)
+            .padding(start = m.gutter, end = m.gutter, top = m.topInset + 8.dp, bottom = 4.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(scheme.surfaceContainerLow)
+                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.45f), RectangleShape),
+        ) {
+            if (m.portrait) {
+                Column(
+                    Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    FavoriteDStack(item, behind, height = m.posterHeight * 0.72f)
+                    Spacer(Modifier.height(16.dp))
+                    FavoriteDInfo(item, index, total, m, chain, centered = true, onOpen, onDelete, onVerticalMove)
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxSize().padding(horizontal = if (m.compact) 24.dp else 36.dp, vertical = if (m.compact) 18.dp else 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f).padding(end = if (m.compact) 20.dp else 40.dp)) {
+                        FavoriteDInfo(item, index, total, m, chain, centered = false, onOpen, onDelete, onVerticalMove)
+                    }
+                    FavoriteDStack(item, behind, height = m.heroHeight - if (m.compact) 52.dp else 64.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FavoriteDInfo(
+    item: FavoriteItem,
+    index: Int,
+    total: Int,
+    m: CinemaMetrics,
+    chain: LibraryFocusChain,
+    centered: Boolean,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+    onVerticalMove: (Int) -> Boolean,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
+        Text(
+            if (index == 0) "最近收藏 · 共 $total 部" else "全部收藏 · 共 $total 部 · 第 ${index + 1} 部",
+            fontSize = 14.sp, fontWeight = FontWeight.Bold, color = scheme.primary,
+            letterSpacing = 1.sp, maxLines = 1,
+        )
+        Spacer(Modifier.height(if (m.compact) 8.dp else 12.dp))
+        Text(
+            clean(item.name),
+            fontSize = if (m.compact) 34.sp else 46.sp,
+            lineHeight = if (m.compact) 40.sp else 54.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = (-1).sp,
+            color = scheme.onBackground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+        )
+        Spacer(Modifier.height(if (m.compact) 10.dp else 14.dp))
+        // 收藏数据只有站源和收藏时间（无年份/类型/评分/简介），胶囊只放真实字段
+        MetaChips(
+            listOfNotNull(
+                item.knownSource,
+                "收藏于 ${formatDay(item.updateTime)}",
+                "${formatRelativeTime(item.updateTime)}加入",
+            )
+        )
+        Spacer(Modifier.height(if (m.compact) 14.dp else 20.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FavoriteDButton(
+                icon = Icons.Rounded.PlayArrow, text = "查看详情", primary = true, compact = m.compact,
+                modifier = Modifier.focusRequester(chain.heroPrimary)
+                    .focusProperties { up = chain.back; down = chain.firstPoster; right = chain.heroDelete }
+                    .libraryVerticalMove(onVerticalMove),
+                onClick = onOpen,
+            )
+            Spacer(Modifier.width(12.dp))
+            FavoriteDButton(
+                icon = Icons.Rounded.Favorite, text = "取消", primary = false, compact = m.compact,
+                modifier = Modifier.focusRequester(chain.heroDelete)
+                    .focusProperties { up = chain.back; down = chain.firstPoster; left = chain.heroPrimary }
+                    .libraryVerticalMove(onVerticalMove),
+                onClick = onDelete,
+            )
+        }
+    }
+}
+
+/** D 版按钮：白底主按钮 + 深色次按钮，胶囊形、白焦点框、无阴影 */
+@Composable
+private fun FavoriteDButton(
+    icon: ImageVector,
+    text: String,
+    primary: Boolean,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        modifier
+            .tvFocusMemoryRegister()
+            .requiredHeight(if (compact) 44.dp else 52.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .libraryWhiteRing(CircleShape, focused)
+            .clip(CircleShape)
+            // 聚焦才实心白底深字、未聚焦深底白字：原版「查看详情」恒白底+白焦点框，
+            // 聚不聚焦一个样，焦点看不见（与导航白胶囊同一纪律）
+            .background(if (focused) Color.White else scheme.onBackground.copy(alpha = if (primary) 0.20f else 0.12f))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .padding(start = if (compact) 18.dp else 24.dp, end = if (compact) 22.dp else 28.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon, null,
+            tint = when {
+                focused && primary -> Color(0xFF10141A)
+                focused -> HeartRed
+                primary -> scheme.onBackground
+                else -> HeartRed
+            },
+            modifier = Modifier.size(if (compact) 20.dp else 24.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text,
+            fontSize = if (compact) 15.sp else 17.sp, fontWeight = FontWeight.Bold,
+            color = if (focused) Color(0xFF10141A) else scheme.onBackground, maxLines = 1,
+        )
+    }
+}
+
+/** 叠层海报：主海报方角白框在最前，后面两张向左错开只露边并压暗；静态排布不动画 */
+@Composable
+private fun FavoriteDStack(item: FavoriteItem, behind: List<FavoriteItem>, height: Dp) {
+    val w = height * (2f / 3f)
+    val step = 34.dp
+    Box(Modifier.width(w + step * behind.size).height(height)) {
+        behind.forEachIndexed { i, b ->
+            val depth = behind.size - i
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .offset(x = -(step * depth))
+                    .width(w)
+                    .height(height * (1f - 0.05f * depth))
+                    .clip(RectangleShape),
+            ) {
+                PosterImage(b.pic, b.name, Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f * depth + 0.14f)))
+            }
+        }
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .width(w)
+                .height(height)
+                .border(3.dp, Color.White, RectangleShape)
+                .clip(RectangleShape),
+        ) {
+            PosterImage(item.pic, item.name, Modifier.fillMaxSize())
+        }
+    }
+}
+
 // ================================================================ 骨架
 
 private const val HeroMax = 6
 private const val HeroIntervalMs = 8000
+/** TV 历史大图轮播间隔：慢速 12s 一张 */
+private const val HeroTvIntervalMs = 12000L
 private val TopBarHeight = 64.dp
 private val FullSpan: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+
+/**
+ * TV 显式焦点链：顶栏是悬浮层、主视觉占大半屏、货架是嵌套 LazyRow，
+ * 几何焦点搜索从返回键往下跨不过去（真机：下键不动、「继续播放」点不到）。
+ * 关键节点用 focusProperties 写死上下左右，不再靠猜。
+ */
+private class LibraryFocusChain {
+    val back = FocusRequester()
+    val heroPrimary = FocusRequester()
+    val heroDelete = FocusRequester()
+    val shelfFirst = FocusRequester()
+    /** 收藏 D 版货架第一张海报（大图下键落点） */
+    val firstPoster = FocusRequester()
+    val toolbarFirst = FocusRequester()
+    val dockFirst = FocusRequester()
+}
+
+/**
+ * 历史页强白焦点框：3.5dp 纯白描边画在内容上层、跨骑边缘。
+ * 原 tvFocusHighlight(highlightOnHasFocus=true) 挂在图片节点上靠 hasFocus 点亮，
+ * 但可点击焦点在祖先整卡上，hasFocus 只认自身/后代——框永远不亮（海报墙/主视觉叠层没反馈的根因）。
+ * 这里改由整卡跟踪 isFocused 再把框画到图片节点上：框只包图片，标题在框外。
+ */
+private fun Modifier.libraryWhiteRing(shape: Shape, focused: Boolean): Modifier =
+    if (!focused) this else drawWithContent {
+        drawContent()
+        // 双描边加粗档：白封面上黑衬边够粗才看得见，无阴影
+        drawTvFocusOutline(
+            shape.createOutline(size, layoutDirection, this), thick = true,
+        )
+    }
+
+private fun Modifier.libraryVerticalMove(onMove: ((Int) -> Boolean)?): Modifier =
+    if (onMove == null) this else tvCenteredVerticalMove(onMove)
+
+/** 左右键拦截交给调用方（收藏货架左右选片、到头停住不逃焦） */
+private fun Modifier.libraryHorizontalMove(onMove: (Int) -> Boolean): Modifier =
+    onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown) false
+        else when (event.key) {
+            Key.DirectionRight -> onMove(1)
+            Key.DirectionLeft -> onMove(-1)
+            else -> false
+        }
+    }
+
+/** TV 进历史/收藏页焦点直接落「继续播放」；空状态没有工具条，落返回键（白描边可见） */
+@Composable
+private fun ClaimLibraryInitialFocus(chain: LibraryFocusChain, heroVisible: Boolean, isEmpty: Boolean) {
+    if (!isTvDevice()) return
+    // 每次进页都抢（rememberSaveable 会跨进出页保留 claimed，导致第二次进页焦点停导航）
+    // 空状态时 scaffold 只组合 empty()、工具条不存在，请求 toolbarFirst 必失败、整页无焦点
+    // 只按「空/有内容」各 claim 一次：原来 heroVisible 一变就重抢，搜索输入后主视觉消失
+    // 焦点被抢到工具条、清空搜索又抢回主按钮，搜索框里打字打一半焦点没了
+    var claimedEmpty by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(isEmpty) {
+        if (claimedEmpty == isEmpty) return@LaunchedEffect
+        claimedEmpty = isEmpty
+        val target = if (heroVisible) chain.heroPrimary else if (isEmpty) chain.back else chain.toolbarFirst
+        repeat(5) {
+            delay(if (it == 0) 200 else 300)
+            if (runCatching { target.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+        }
+    }
+}
 
 /** 版式尺寸：按窗口高度定主视觉高度，矮屏（手机横放）走紧凑档 */
 @Immutable
@@ -607,6 +1274,8 @@ private data class CinemaMetrics(
 
 @Composable
 private fun CinemaScaffold(
+    chain: LibraryFocusChain,
+    downFromTopBar: FocusRequester,
     title: String,
     subtitle: String,
     ambient: String?,
@@ -624,6 +1293,8 @@ private fun CinemaScaffold(
     totalCount: Int,
     onSelectAll: () -> Unit,
     onDeleteSelected: () -> Unit,
+    onTopBarVerticalMove: ((Int) -> Boolean)? = null,
+    onDockVerticalMove: ((Int) -> Boolean)? = null,
     empty: @Composable () -> Unit,
     content: @Composable (CinemaMetrics) -> Unit,
 ) {
@@ -657,7 +1328,7 @@ private fun CinemaScaffold(
                         bottom = navBottom + 112.dp,
                     )
                 } else {
-                    val hero = ((maxHeight - topInset) * 0.72f).coerceIn(250.dp, 540.dp)
+                    val hero = if (isTvDevice()) ((maxHeight - topInset) * 0.58f).coerceIn(300.dp, 430.dp) else ((maxHeight - topInset) * 0.76f).coerceIn(320.dp, 560.dp) // 流畅版 TV 主视觉收小，底部继续观看卡不被切、标题不与顶栏重叠
                     val compact = hero < 340.dp || maxWidth < 760.dp
                     CinemaMetrics(
                         topInset = topInset,
@@ -706,6 +1377,9 @@ private fun CinemaScaffold(
                 onBack = onBack,
                 onToggleEdit = onToggleEdit,
                 onClearAll = onClearAll,
+                chain = chain,
+                downTarget = downFromTopBar,
+                onVerticalMove = onTopBarVerticalMove,
             )
             SelectionDock(
                 visible = editing && !isEmpty,
@@ -713,6 +1387,8 @@ private fun CinemaScaffold(
                 total = totalCount,
                 onSelectAll = onSelectAll,
                 onDelete = onDeleteSelected,
+                dockRequester = if (onDockVerticalMove != null) chain.dockFirst else null,
+                onVerticalMove = onDockVerticalMove,
             )
         }
     }
@@ -721,87 +1397,8 @@ private fun CinemaScaffold(
 /** 氛围底：焦点影片的海报放大、强模糊、缓慢漂移地铺满整页，再压一层底色；换片时整页一起换色 */
 @Composable
 private fun AmbientBackdrop(pic: String?, collapse: State<Float>, portrait: Boolean) {
-    val scheme = MaterialTheme.colorScheme
-    val bg = scheme.background
-    val accent = scheme.primary
-    val dark = bg.luminance() < 0.4f
-    val blurOk = Build.VERSION.SDK_INT >= 31
-    val drift = rememberInfiniteTransition(label = "ambientDrift")
-    val t by drift.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(28_000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "ambientT",
-    )
-    Crossfade(targetState = pic, animationSpec = tween(900), label = "ambient") { url ->
-        if (!url.isNullOrBlank()) {
-            AsyncImage(
-                // 低于 Android 12 没有实时模糊：解码成极小的图再拉大，本身就是柔的
-                model = rememberPicModel(url, sizePx = if (blurOk) 120 else 28),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val s = 1.18f + 0.10f * t
-                        scaleX = s
-                        scaleY = s
-                        translationX = (t - 0.5f) * size.width * 0.05f
-                        translationY = (0.5f - t) * size.height * 0.03f
-                        alpha = 1f
-                    }
-                    .then(if (blurOk) Modifier.blur(80.dp) else Modifier),
-            )
-        }
-    }
-    Box(
-        Modifier.fillMaxSize().drawBehind {
-            if (portrait) {
-                // 竖屏：海报那一截透出氛围色，往下到片名处压暗托字，再到海报墙变成实底
-                drawRect(bg.copy(alpha = if (dark) 0.32f else 0.24f))
-                drawRect(
-                    Brush.verticalGradient(
-                        0f to bg.copy(alpha = 0.30f),
-                        0.18f to Color.Transparent,
-                        0.40f to bg.copy(alpha = 0.40f),
-                        0.62f to bg.copy(alpha = 0.86f),
-                        0.80f to bg,
-                        1f to bg,
-                    ),
-                )
-            } else {
-                // 底色整体压一层 + 左侧加重托住片名 + 往下渐变成实底托住海报墙
-                drawRect(bg.copy(alpha = if (dark) 0.30f else 0.20f))
-                drawRect(
-                    Brush.horizontalGradient(
-                        0f to bg.copy(alpha = if (dark) 0.70f else 0.74f),
-                        0.42f to bg.copy(alpha = if (dark) 0.30f else 0.34f),
-                        0.70f to Color.Transparent,
-                        1f to Color.Transparent,
-                    ),
-                )
-                drawRect(
-                    Brush.verticalGradient(
-                        0f to bg.copy(alpha = 0.25f),
-                        0.30f to Color.Transparent,
-                        0.62f to bg.copy(alpha = 0.55f),
-                        0.85f to bg.copy(alpha = 0.92f),
-                        1f to bg,
-                    ),
-                )
-            }
-            drawRect(
-                Brush.radialGradient(
-                    listOf(accent.copy(alpha = if (dark) 0.14f else 0.08f), Color.Transparent),
-                    center = if (portrait) Offset(size.width * 0.5f, size.height * 0.20f) else Offset(size.width * 0.80f, size.height * 0.16f),
-                    radius = size.maxDimension * (if (portrait) 0.42f else 0.55f),
-                ),
-            )
-            // 滚下去以后氛围底再暗一档，海报墙更清楚
-            val c = collapse.value
-            if (c > 0f) drawRect(bg.copy(alpha = 0.45f * c))
-        },
-    )
+    // 流畅版：历史/收藏氛围底改静态纯色，关全屏 blur80/28s漂移/Crossfade（弱GPU头号掉帧源）
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
 }
 
 @Composable
@@ -821,6 +1418,9 @@ private fun BoxScope.CinemaTopBar(
     onBack: () -> Unit,
     onToggleEdit: () -> Unit,
     onClearAll: () -> Unit,
+    chain: LibraryFocusChain,
+    downTarget: FocusRequester,
+    onVerticalMove: ((Int) -> Boolean)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val bg = scheme.background
@@ -848,7 +1448,7 @@ private fun BoxScope.CinemaTopBar(
                 .padding(start = gutter - 6.dp, end = gutter - 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "返回", onBack)
+            GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "返回", onBack, modifier = Modifier.focusRequester(chain.back).focusProperties { down = downTarget }.libraryVerticalMove(onVerticalMove))
             Spacer(Modifier.width(14.dp))
             var searchOpen by rememberSaveable { mutableStateOf(query.isNotEmpty()) }
             val searchWidth by animateDpAsState(
@@ -859,9 +1459,9 @@ private fun BoxScope.CinemaTopBar(
             // 竖屏屏宽不够：搜索展开时收起标题，输入框占满中间
             val searchFills = portrait && searchOpen && showTools && !editing
             if (searchFills) {
-                SearchPill(query, onQuery, searchHint, true, { searchOpen = it }, Modifier.weight(1f))
+                SearchPill(query, onQuery, searchHint, true, { searchOpen = it }, Modifier.weight(1f).focusProperties { down = downTarget }.libraryVerticalMove(onVerticalMove))
                 Spacer(Modifier.width(10.dp))
-                TextPill("管理", onToggleEdit, PillStyle.Glass)
+                TextPill("管理", onToggleEdit, PillStyle.Glass, modifier = Modifier.focusProperties { down = downTarget }.libraryVerticalMove(onVerticalMove))
             } else {
                 Column(Modifier.weight(1f)) {
                     Text(title, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = scheme.onBackground, letterSpacing = (-0.3).sp, maxLines = 1)
@@ -874,6 +1474,16 @@ private fun BoxScope.CinemaTopBar(
                     }
                 }
                 if (showTools) {
+                    // 管理<->完成 AnimatedContent 互换会销毁当前聚焦钮：切换后明确落到新钮
+                    val manageFocus = remember { FocusRequester() }
+                    val doneFocus = remember { FocusRequester() }
+                    var prevEditing by remember { mutableStateOf(editing) }
+                    LaunchedEffect(editing) {
+                        if (prevEditing == editing) return@LaunchedEffect
+                        prevEditing = editing
+                        delay(280)
+                        runCatching { (if (editing) doneFocus else manageFocus).requestFocus() }
+                    }
                     AnimatedContent(
                         targetState = editing,
                         transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
@@ -881,13 +1491,13 @@ private fun BoxScope.CinemaTopBar(
                     ) { edit ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (edit) {
-                                TextPill("清空全部", onClearAll, PillStyle.DangerGhost)
+                                TextPill("清空全部", onClearAll, PillStyle.DangerGhost, modifier = Modifier.focusProperties { down = downTarget }.libraryVerticalMove(onVerticalMove))
                                 Spacer(Modifier.width(10.dp))
-                                TextPill("完成", onToggleEdit, PillStyle.Filled)
+                                TextPill("完成", onToggleEdit, PillStyle.Filled, modifier = Modifier.focusRequester(doneFocus).focusProperties { down = downTarget }.libraryVerticalMove(onVerticalMove))
                             } else {
-                                SearchPill(query, onQuery, searchHint, searchOpen, { searchOpen = it }, Modifier.width(searchWidth))
+                                SearchPill(query, onQuery, searchHint, searchOpen, { searchOpen = it }, Modifier.width(searchWidth).focusProperties { down = downTarget }.libraryVerticalMove(onVerticalMove))
                                 Spacer(Modifier.width(10.dp))
-                                TextPill("管理", onToggleEdit, PillStyle.Glass)
+                                TextPill("管理", onToggleEdit, PillStyle.Glass, modifier = Modifier.focusRequester(manageFocus).focusProperties { down = downTarget }.libraryVerticalMove(onVerticalMove))
                             }
                         }
                     }
@@ -899,7 +1509,7 @@ private fun BoxScope.CinemaTopBar(
 
 /** 多选时底部浮出的操作条 */
 @Composable
-private fun BoxScope.SelectionDock(visible: Boolean, count: Int, total: Int, onSelectAll: () -> Unit, onDelete: () -> Unit) {
+private fun BoxScope.SelectionDock(visible: Boolean, count: Int, total: Int, onSelectAll: () -> Unit, onDelete: () -> Unit, dockRequester: FocusRequester? = null, onVerticalMove: ((Int) -> Boolean)? = null) {
     val scheme = MaterialTheme.colorScheme
     AnimatedVisibility(
         visible = visible,
@@ -909,7 +1519,6 @@ private fun BoxScope.SelectionDock(visible: Boolean, count: Int, total: Int, onS
     ) {
         Row(
             Modifier
-                .shadow(28.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.45f))
                 .clip(CircleShape)
                 .background(scheme.surfaceContainerHigh)
                 .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), CircleShape)
@@ -923,9 +1532,9 @@ private fun BoxScope.SelectionDock(visible: Boolean, count: Int, total: Int, onS
                     modifier = Modifier.padding(horizontal = 18.dp),
                 )
             }
-            TextPill(if (total > 0 && count >= total) "取消全选" else "全选", onSelectAll, PillStyle.Glass)
+            TextPill(if (total > 0 && count >= total) "取消全选" else "全选", onSelectAll, PillStyle.Glass, modifier = (dockRequester?.let { Modifier.focusRequester(it) } ?: Modifier).libraryVerticalMove(onVerticalMove))
             Spacer(Modifier.width(6.dp))
-            TextPill("删除", onDelete, PillStyle.Danger, enabled = count > 0)
+            TextPill("删除", onDelete, PillStyle.Danger, enabled = count > 0, modifier = Modifier.libraryVerticalMove(onVerticalMove))
         }
     }
 }
@@ -939,12 +1548,15 @@ private fun <T> CinemaHero(
     pool: List<T>,
     index: Int,
     autoPlay: Boolean,
+    /** TV 历史大图轮播：慢速、无淡入瞬切、不抢焦（信息区不走 AnimatedContent 重建按钮） */
+    tvCarousel: Boolean = false,
     onIndex: (Int) -> Unit,
     keyOf: (T) -> String,
     picOf: (T) -> String?,
     nameOf: (T) -> String?,
     onOpenFront: (T) -> Unit,
     modifier: Modifier = Modifier,
+    onVerticalMove: ((Int) -> Boolean)? = null,
     info: @Composable (T) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -952,23 +1564,32 @@ private fun <T> CinemaHero(
     val heroPx = with(density) { heroH.toPx() }
     val progress = remember { Animatable(0f) }
     val latestOnIndex by rememberUpdatedState(onIndex)
+    // 焦点在海报叠层/轮换圆点上时暂停轮播：换片会把聚焦海报甩到后排禁用、焦点被销毁；
+    // 焦点在「继续播放」等信息按钮上不暂停（瞬切不重建按钮节点，焦点原地不动）
+    var sideFocused by remember { mutableStateOf(false) }
     // 自动轮换：圆点里的进度条走满就换下一部；管理模式下停住
-    LaunchedEffect(index, autoPlay, pool.size) {
-        if (!autoPlay || pool.size < 2) {
+    LaunchedEffect(index, autoPlay, pool.size, sideFocused, tvCarousel) {
+        if (!autoPlay || pool.size < 2 || sideFocused) {
             progress.snapTo(1f)
             return@LaunchedEffect
         }
-        progress.snapTo(0f)
-        progress.animateTo(1f, tween(HeroIntervalMs, easing = LinearEasing))
+        if (tvCarousel) {
+            // TV 慢速轮播只计时不逐帧动画：12s 到点瞬切，圆点直接满格，不占 GPU
+            progress.snapTo(1f)
+            delay(HeroTvIntervalMs)
+        } else {
+            progress.snapTo(0f)
+            progress.animateTo(1f, tween(HeroIntervalMs, easing = LinearEasing))
+        }
         latestOnIndex((index + 1) % pool.size)
     }
     // 整块主视觉都能左右滑动换片（竖直方向照常滚动页面）
     val n = pool.size
     val swipe = modifier.heroSwipe { d -> if (n > 1) latestOnIndex(((index + d) % n + n) % n) }
     if (m.portrait) {
-        PortraitHero(m, gridState, pool, index, progress, onIndex, keyOf, picOf, nameOf, onOpenFront, swipe, info)
+        PortraitHero(m, gridState, pool, index, progress, onIndex, keyOf, picOf, nameOf, onOpenFront, swipe, onVerticalMove, info)
     } else {
-        LandscapeHero(m, gridState, heroH, heroPx, pool, index, progress, onIndex, keyOf, picOf, nameOf, onOpenFront, swipe, info)
+        LandscapeHero(m, gridState, heroH, heroPx, pool, index, progress, onIndex, keyOf, picOf, nameOf, onOpenFront, swipe, onVerticalMove, tvCarousel, onSideFocus = { sideFocused = it }, info)
     }
 }
 
@@ -987,6 +1608,9 @@ private fun <T> LandscapeHero(
     nameOf: (T) -> String?,
     onOpenFront: (T) -> Unit,
     modifier: Modifier,
+    onVerticalMove: ((Int) -> Boolean)?,
+    tvCarousel: Boolean = false,
+    onSideFocus: (Boolean) -> Unit = {},
     info: @Composable (T) -> Unit,
 ) {
     val posterH = m.posterHeight
@@ -1001,32 +1625,45 @@ private fun <T> LandscapeHero(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    // 视差：内容比页面滚得慢、在主视觉框里往下沉并淡出，框外的部分裁掉，不会压到下面的工具条
-                    val off = if (gridState.firstVisibleItemIndex == 0) gridState.firstVisibleItemScrollOffset.toFloat() else heroPx
-                    translationY = off * 0.45f
-                    alpha = (1f - off / (heroPx * 0.62f)).coerceIn(0f, 1f)
+                    // 流畅版 TV 关视差：内容下沉+淡出在焦点滚动时与下方货架/工具条视觉重叠、布局看着错乱
+                    if (!isTvDevice()) {
+                        val off = if (gridState.firstVisibleItemIndex == 0) gridState.firstVisibleItemScrollOffset.toFloat() else heroPx
+                        translationY = off * 0.45f
+                        alpha = (1f - off / (heroPx * 0.62f)).coerceIn(0f, 1f)
+                    }
                 }
                 .padding(start = m.gutter, end = m.gutter, top = m.topInset, bottom = if (m.compact) 6.dp else 14.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
             // 轮换圆点和主按钮同一行、贴在文字区右下角，不再单独占一行高度
-            Box(Modifier.weight(1f).padding(end = if (m.compact) 20.dp else 48.dp, bottom = reflection + 8.dp)) {
-                AnimatedContent(
-                    targetState = pool[index],
-                    contentKey = { keyOf(it) },
-                    transitionSpec = {
-                        (fadeIn(tween(520, delayMillis = 140)) + slideInVertically(tween(560, delayMillis = 140, easing = FastOutSlowInEasing)) { it / 12 }) togetherWith
-                            fadeOut(tween(220))
-                    },
-                    label = "heroInfo",
-                ) { item -> info(item) }
+            // 信息列按固有高度测量、底边对齐：TV 大字号下内容再高也只向上溢出，
+            // 不会被 hero 高度约束压缩（此前「继续播放」按钮被压扁截断就是这么来的）
+            Box(
+                Modifier.weight(1f)
+                    .wrapContentHeight(Alignment.Bottom, unbounded = true)
+                    .padding(end = if (m.compact) 20.dp else 48.dp, bottom = reflection + 8.dp),
+            ) {
+                if (tvCarousel) {
+                    // 无淡入瞬切：不走 AnimatedContent，「继续播放」按钮节点不销毁重建，焦点不被抢
+                    info(pool[index])
+                } else {
+                    AnimatedContent(
+                        targetState = pool[index],
+                        contentKey = { keyOf(it) },
+                        transitionSpec = {
+                            (fadeIn(tween(520, delayMillis = 140)) + slideInVertically(tween(560, delayMillis = 140, easing = FastOutSlowInEasing)) { it / 12 }) togetherWith
+                                fadeOut(tween(220))
+                        },
+                        label = "heroInfo",
+                    ) { item -> info(item) }
+                }
                 if (pool.size > 1) {
                     Box(Modifier.align(Alignment.BottomEnd).height(if (m.compact) 44.dp else 54.dp), contentAlignment = Alignment.Center) {
-                        HeroDots(pool.size, index, progress, onIndex)
+                        HeroDots(pool.size, index, progress, onIndex, onVerticalMove, onSideFocus)
                     }
                 }
             }
-            PosterStack(pool, index, keyOf, picOf, nameOf, posterH, reflection, onSelect = onIndex, onOpenFront = onOpenFront)
+            PosterStack(pool, index, keyOf, picOf, nameOf, posterH, reflection, onSelect = onIndex, onOpenFront = onOpenFront, onVerticalMove = onVerticalMove, instant = tvCarousel, onSideFocus = onSideFocus)
         }
     }
 }
@@ -1048,6 +1685,7 @@ private fun <T> PortraitHero(
     nameOf: (T) -> String?,
     onOpenFront: (T) -> Unit,
     modifier: Modifier,
+    onVerticalMove: ((Int) -> Boolean)?,
     info: @Composable (T) -> Unit,
 ) {
     var heroPx by remember { mutableIntStateOf(1) }
@@ -1062,9 +1700,11 @@ private fun <T> PortraitHero(
             Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
-                    val off = if (gridState.firstVisibleItemIndex == 0) gridState.firstVisibleItemScrollOffset.toFloat() else heroPx.toFloat()
-                    translationY = off * 0.45f
-                    alpha = (1f - off / (heroPx * 0.62f)).coerceIn(0f, 1f)
+                    if (!isTvDevice()) {
+                        val off = if (gridState.firstVisibleItemIndex == 0) gridState.firstVisibleItemScrollOffset.toFloat() else heroPx.toFloat()
+                        translationY = off * 0.45f
+                        alpha = (1f - off / (heroPx * 0.62f)).coerceIn(0f, 1f)
+                    }
                 }
                 .padding(top = m.topInset + 6.dp, bottom = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1079,6 +1719,7 @@ private fun <T> PortraitHero(
                 reflection = m.posterHeight * 0.12f,
                 onSelect = onIndex,
                 onOpenFront = onOpenFront,
+                onVerticalMove = onVerticalMove,
             )
             Spacer(Modifier.height(10.dp))
             // Adjacent slides may have different title lengths, metadata and progress rows.
@@ -1087,7 +1728,7 @@ private fun <T> PortraitHero(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = m.gutter),
                 content = {
                     pool.forEachIndexed { slide, item -> key(keyOf(item)) {
-                        val semantics = if (slide == index) Modifier else Modifier.clearAndSetSemantics { }
+                        val semantics = if (slide == index) Modifier else Modifier.clearAndSetSemantics { }.focusProperties { canFocus = false }
                         Box(semantics) { info(item) }
                     } }
                 },
@@ -1101,7 +1742,7 @@ private fun <T> PortraitHero(
             }
             if (n > 1) {
                 Spacer(Modifier.height(6.dp))
-                HeroDots(n, index, progress, onIndex)
+                HeroDots(n, index, progress, onIndex, onVerticalMove)
             }
         }
     }
@@ -1132,6 +1773,7 @@ private fun <T> CoverFlow(
     reflection: Dp,
     onSelect: (Int) -> Unit,
     onOpenFront: (T) -> Unit,
+    onVerticalMove: ((Int) -> Boolean)? = null,
 ) {
     val n = pool.size
     val w = posterHeight * (2f / 3f)
@@ -1168,6 +1810,7 @@ private fun <T> CoverFlow(
                         flow = true,
                         onClick = { if (signed == 0) onOpenFront(item) else onSelect(i) },
                         modifier = Modifier.zIndex(-abs(p)),
+                        onVerticalMove = onVerticalMove,
                     )
                 }
             }
@@ -1176,16 +1819,16 @@ private fun <T> CoverFlow(
 }
 
 @Composable
-private fun HistoryHeroInfo(item: HistoryItem, m: CinemaMetrics, onPlay: () -> Unit, onDelete: () -> Unit) {
+private fun HistoryHeroInfo(item: HistoryItem, m: CinemaMetrics, chain: LibraryFocusChain, downTarget: FocusRequester, onPlay: () -> Unit, onDelete: () -> Unit, onVerticalMove: ((Int) -> Boolean)? = null) {
     if (m.portrait) {
-        HistoryHeroInfoPortrait(item, m, onPlay, onDelete)
+        HistoryHeroInfoPortrait(item, m, chain, downTarget, onPlay, onDelete, onVerticalMove)
         return
     }
     val scheme = MaterialTheme.colorScheme
     val accent = scheme.primary
     Column {
         Eyebrow(if (item.inProgress) "继续观看" else "最近看过", formatRelativeTime(item.updateTime), accent, pulse = item.inProgress)
-        Spacer(Modifier.height(if (m.compact) 8.dp else 12.dp))
+        Spacer(Modifier.height(if (m.compact) 8.dp else 10.dp))
         HeroTitle(clean(item.vodInfo.name), m)
         item.watchedText?.let {
             Spacer(Modifier.height(if (m.compact) 4.dp else 8.dp))
@@ -1203,62 +1846,26 @@ private fun HistoryHeroInfo(item: HistoryItem, m: CinemaMetrics, onPlay: () -> U
                 item.vodInfo.type.meaningful()?.let { firstTags(it) },
             )
             if (chips.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
                 MetaChips(chips)
             }
             Synopsis(item.vodInfo.des)
         }
         if (item.hasProgress) {
-            Spacer(Modifier.height(if (m.compact) 10.dp else 18.dp))
+            Spacer(Modifier.height(if (m.compact) 10.dp else 14.dp))
             HeroProgress(item, m.compact)
         }
-        Spacer(Modifier.height(if (m.compact) 12.dp else 22.dp))
+        Spacer(Modifier.height(if (m.compact) 12.dp else 16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            HeroPrimaryButton(Icons.Rounded.PlayArrow, if (item.inProgress) "继续播放" else "再看一遍", onPlay, m.compact)
+            HeroPrimaryButton(Icons.Rounded.PlayArrow, if (item.inProgress) "继续播放" else "再看一遍", onPlay, m.compact, modifier = Modifier.focusRequester(chain.heroPrimary).focusProperties { up = chain.back; down = downTarget; right = chain.heroDelete }.libraryVerticalMove(onVerticalMove))
             Spacer(Modifier.width(12.dp))
-            GlassIconButton(Icons.Rounded.DeleteOutline, "删除这条记录", onDelete, size = if (m.compact) 44.dp else 54.dp)
+            GlassIconButton(Icons.Rounded.DeleteOutline, "删除这条记录", onDelete, size = if (m.compact) 44.dp else 54.dp, modifier = Modifier.focusRequester(chain.heroDelete).focusProperties { up = chain.back; down = downTarget; left = chain.heroPrimary }.libraryVerticalMove(onVerticalMove))
         }
     }
 }
 
 @Composable
-private fun FavoriteHeroInfo(item: FavoriteItem, total: Int, m: CinemaMetrics, onOpen: () -> Unit, onDelete: () -> Unit) {
-    if (m.portrait) {
-        FavoriteHeroInfoPortrait(item, total, m, onOpen, onDelete)
-        return
-    }
-    val scheme = MaterialTheme.colorScheme
-    Column {
-        Eyebrow("最近收藏", "${formatRelativeTime(item.updateTime)}加入", scheme.primary, pulse = false)
-        Spacer(Modifier.height(if (m.compact) 8.dp else 14.dp))
-        // 收藏没有简介和进度可放：片名放大一号当海报字，下面一行收藏日期
-        HeroTitle(clean(item.name), m, display = true)
-        Spacer(Modifier.height(if (m.compact) 6.dp else 10.dp))
-        Text(
-            "收藏于 ${formatDay(item.updateTime)}",
-            fontSize = if (m.compact) 14.sp else 17.sp, fontWeight = FontWeight.Medium,
-            color = scheme.onBackground.copy(alpha = 0.78f), maxLines = 1,
-        )
-        Spacer(Modifier.height(if (m.compact) 8.dp else 16.dp))
-        if (m.compact) {
-            Text(
-                listOfNotNull(item.knownSource, "共 $total 部收藏").joinToString(" · "),
-                fontSize = 13.sp, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        } else {
-            MetaChips(listOfNotNull(item.knownSource, "收藏夹 · 共 $total 部"))
-        }
-        Spacer(Modifier.height(if (m.compact) 12.dp else 26.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            HeroPrimaryButton(Icons.Rounded.PlayArrow, "查看详情", onOpen, m.compact)
-            Spacer(Modifier.width(12.dp))
-            GlassIconButton(Icons.Rounded.Favorite, "取消收藏", onDelete, size = if (m.compact) 44.dp else 54.dp, tint = HeartRed)
-        }
-    }
-}
-
-@Composable
-private fun HistoryHeroInfoPortrait(item: HistoryItem, m: CinemaMetrics, onPlay: () -> Unit, onDelete: () -> Unit) {
+private fun HistoryHeroInfoPortrait(item: HistoryItem, m: CinemaMetrics, chain: LibraryFocusChain, downTarget: FocusRequester, onPlay: () -> Unit, onDelete: () -> Unit, onVerticalMove: ((Int) -> Boolean)? = null) {
     val scheme = MaterialTheme.colorScheme
     val accent = scheme.primary
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1304,34 +1911,11 @@ private fun HistoryHeroInfoPortrait(item: HistoryItem, m: CinemaMetrics, onPlay:
         Row(Modifier.widthIn(max = 440.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             HeroPrimaryButton(
                 Icons.Rounded.PlayArrow, if (item.inProgress) "继续播放" else "再看一遍", onPlay, compact = false,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).focusRequester(chain.heroPrimary)
+                    .focusProperties { up = chain.back; down = downTarget; right = chain.heroDelete }.libraryVerticalMove(onVerticalMove),
             )
             Spacer(Modifier.width(12.dp))
-            GlassIconButton(Icons.Rounded.DeleteOutline, "删除这条记录", onDelete, size = 54.dp)
-        }
-    }
-}
-
-@Composable
-private fun FavoriteHeroInfoPortrait(item: FavoriteItem, total: Int, m: CinemaMetrics, onOpen: () -> Unit, onDelete: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Eyebrow("最近收藏", "${formatRelativeTime(item.updateTime)}加入", scheme.primary, pulse = false)
-        Spacer(Modifier.height(8.dp))
-        HeroTitle(clean(item.name), m, display = true)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            listOfNotNull("收藏于 ${formatDay(item.updateTime)}", item.knownSource).joinToString("  ·  "),
-            fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = scheme.onBackground.copy(alpha = 0.75f),
-            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text("收藏夹 · 共 $total 部", fontSize = 12.5.sp, color = scheme.onSurfaceVariant, maxLines = 1)
-        Spacer(Modifier.height(16.dp))
-        Row(Modifier.widthIn(max = 440.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            HeroPrimaryButton(Icons.Rounded.PlayArrow, "查看详情", onOpen, compact = false, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(12.dp))
-            GlassIconButton(Icons.Rounded.Favorite, "取消收藏", onDelete, size = 54.dp, tint = HeartRed)
+            GlassIconButton(Icons.Rounded.DeleteOutline, "删除这条记录", onDelete, size = 54.dp, modifier = Modifier.focusRequester(chain.heroDelete).focusProperties { up = chain.back; down = downTarget; left = chain.heroPrimary }.libraryVerticalMove(onVerticalMove))
         }
     }
 }
@@ -1368,7 +1952,7 @@ private fun HeroTitle(text: String, m: CinemaMetrics, display: Boolean = false) 
 private fun Synopsis(des: String?) {
     val text = clean(des).replace(Regex("\\s+"), " ")
     if (text.length < 8) return
-    Spacer(Modifier.height(14.dp))
+    Spacer(Modifier.height(10.dp))
     Text(
         text,
         fontSize = 14.sp, lineHeight = 21.sp,
@@ -1411,14 +1995,20 @@ private fun HeroProgress(item: HistoryItem, compact: Boolean) {
 
 /** 轮换圆点：当前那颗拉长，里面的进度条走满就换下一部 */
 @Composable
-private fun HeroDots(count: Int, index: Int, progress: Animatable<Float, AnimationVector1D>, onSelect: (Int) -> Unit) {
+private fun HeroDots(count: Int, index: Int, progress: Animatable<Float, AnimationVector1D>, onSelect: (Int) -> Unit, onVerticalMove: ((Int) -> Boolean)? = null, onSideFocus: (Boolean) -> Unit = {}) {
     val on = MaterialTheme.colorScheme.onBackground
     Row(verticalAlignment = Alignment.CenterVertically) {
         repeat(count) { i ->
+            key(i) {
             val active = i == index
             val w by animateDpAsState(if (active) 30.dp else 7.dp, tween(420, easing = FastOutSlowInEasing), label = "dotW")
+            var focused by remember { mutableStateOf(false) }
             Box(
                 Modifier
+                    .libraryVerticalMove(onVerticalMove)
+                    .onFocusChanged { focused = it.isFocused; onSideFocus(it.isFocused) }
+                    .tvFocusHighlight(CircleShape)
+                    .libraryWhiteRing(CircleShape, focused)
                     .clip(CircleShape)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(i) }
                     .padding(horizontal = 3.dp, vertical = 10.dp),
@@ -1433,6 +2023,7 @@ private fun HeroDots(count: Int, index: Int, progress: Animatable<Float, Animati
                             if (active) drawRect(on.copy(alpha = 0.92f), size = Size(size.width * progress.value, size.height))
                         },
                 )
+            }
             }
         }
     }
@@ -1469,6 +2060,10 @@ private fun <T> PosterStack(
     reflection: Dp,
     onSelect: (Int) -> Unit,
     onOpenFront: (T) -> Unit,
+    onVerticalMove: ((Int) -> Boolean)? = null,
+    /** TV 轮播瞬切：海报直接落位，不飞出/淡入 */
+    instant: Boolean = false,
+    onSideFocus: (Boolean) -> Unit = {},
 ) {
     val n = pool.size
     val w = posterHeight * (2f / 3f)
@@ -1484,6 +2079,10 @@ private fun <T> PosterStack(
                 val target = slot.coerceAtMost(3).toFloat()
                 val pos = remember { Animatable(target) }
                 LaunchedEffect(target) {
+                    if (instant) {
+                        pos.snapTo(target)
+                        return@LaunchedEffect
+                    }
                     // 前排换到最后时：先从左侧飞出淡掉，再从最后面悄悄回到队尾
                     if (pos.value < 0.5f && target >= 2f) {
                         pos.animateTo(-1f, tween(380, easing = FastOutSlowInEasing))
@@ -1502,6 +2101,8 @@ private fun <T> PosterStack(
                         pos = pos,
                         onClick = { if (slot == 0) onOpenFront(item) else onSelect(i) },
                         modifier = Modifier.zIndex(-p),
+                        onVerticalMove = onVerticalMove,
+                        onSideFocus = onSideFocus,
                     )
                 }
             }
@@ -1520,6 +2121,8 @@ private fun StackPoster(
     onClick: () -> Unit,
     modifier: Modifier,
     flow: Boolean = false,
+    onVerticalMove: ((Int) -> Boolean)? = null,
+    onSideFocus: (Boolean) -> Unit = {},
 ) {
     val lerp: (Float, Int) -> Float = { p, k ->
         if (flow) flowLerp(p, FlowTables[k]) else stackLerp(p, StackTables[k])
@@ -1528,8 +2131,13 @@ private fun StackPoster(
     val wPx = with(density) { width.toPx() }
     val shape = RoundedCornerShape(if (height > 280.dp) 22.dp else 16.dp)
     val pivotY = (height / (height + reflection + 8.dp)) * 0.5f
+    var focused by remember { mutableStateOf(false) }
+    val focusScale by animateFloatAsState(if (focused) 1.03f else 1f, tween(90), label = "stackFocusScale")
     Column(
         modifier
+            .tvFocusMemoryRegister()
+            .libraryVerticalMove(onVerticalMove)
+            .onFocusChanged { focused = it.isFocused; onSideFocus(it.isFocused) }
             .graphicsLayer {
                 val p = pos.value
                 translationX = lerp(p, 0) * wPx
@@ -1541,13 +2149,20 @@ private fun StackPoster(
                 cameraDistance = 18f * density.density
                 transformOrigin = TransformOrigin(0.5f, pivotY)
             }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
+            // 已淡出到不可见的后排/侧边海报不能再吃焦点，否则光标会落到看不见的地方
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = lerp(pos.value, 2) > 0.05f,
+                onClick = onClick,
+            ),
     ) {
         Box(
             Modifier
                 .width(width)
                 .height(height)
-                .shadow(30.dp, shape, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.6f))
+                .graphicsLayer { scaleX = focusScale; scaleY = focusScale }
+                .libraryWhiteRing(shape, focused)
                 .clip(shape),
         ) {
             PosterImage(pic, name, Modifier.fillMaxSize())
@@ -1569,7 +2184,8 @@ private fun StackPoster(
 /** 海报倒影：上下翻转，只露出靠近海报底边的一截，往下渐隐 */
 @Composable
 private fun PosterReflection(pic: String?, width: Dp, posterHeight: Dp, height: Dp, shape: Shape) {
-    if (height <= 1.dp || pic.isNullOrBlank()) {
+    // 流畅版 TV：倒影要离屏合成（Offscreen+DdstIn）每帧多画一遍大海报，关掉只留占位高度，布局不变
+    if (isTvDevice() || height <= 1.dp || pic.isNullOrBlank()) {
         Spacer(Modifier.height(height))
         return
     }
@@ -1602,7 +2218,7 @@ private fun PosterReflection(pic: String?, width: Dp, posterHeight: Dp, height: 
 
 /** 「继续观看」宽卡：模糊海报做底，左边清晰海报，右边片名、看到哪、剩余时长、进度 */
 @Composable
-private fun UpNextCard(item: HistoryItem, compact: Boolean, onClick: () -> Unit) {
+private fun UpNextCard(item: HistoryItem, compact: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
     val width = if (compact) 280.dp else 344.dp
     val shape = RoundedCornerShape(20.dp)
@@ -1610,26 +2226,29 @@ private fun UpNextCard(item: HistoryItem, compact: Boolean, onClick: () -> Unit)
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(140), label = "upNextPress")
     val pic = item.vodInfo.pic
+    var focused by remember { mutableStateOf(false) }
     Box(
-        Modifier
+        modifier
             .width(width)
             .aspectRatio(16f / 9f)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.42f))
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocusHighlight(shape)
+            .libraryWhiteRing(shape, focused)
             .clip(shape)
             .background(Color(0xFF16171C))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         if (!pic.isNullOrBlank()) {
             AsyncImage(
-                model = rememberPicModel(pic, sizePx = if (Build.VERSION.SDK_INT >= 31) 240 else 48),
+                model = rememberPicModel(pic, sizePx = if (!isTvDevice() && Build.VERSION.SDK_INT >= 31) 240 else 48), // 流畅版 TV 小图解码拉大即柔，不做实时 blur
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alignment = BiasAlignment(0f, -0.3f),
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { scaleX = 1.35f; scaleY = 1.35f }
-                    .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(26.dp) else Modifier),
+                    .then(if (!isTvDevice() && Build.VERSION.SDK_INT >= 31) Modifier.blur(26.dp) else Modifier),
             )
         }
         Box(
@@ -1645,7 +2264,6 @@ private fun UpNextCard(item: HistoryItem, compact: Boolean, onClick: () -> Unit)
                 Modifier
                     .fillMaxHeight()
                     .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true)
-                    .shadow(10.dp, RoundedCornerShape(12.dp))
                     .clip(RoundedCornerShape(12.dp)),
             )
             Spacer(Modifier.width(14.dp))
@@ -1678,25 +2296,26 @@ private fun UpNextCard(item: HistoryItem, compact: Boolean, onClick: () -> Unit)
 
 /** 站源合集卡：三张海报扇形叠放 + 站源名 + 部数，选中时描边染成强调色 */
 @Composable
-private fun CollectionCard(title: String, count: Int, pics: List<String>, selected: Boolean, compact: Boolean, onClick: () -> Unit) {
+private fun CollectionCard(title: String, count: Int, pics: List<String>, selected: Boolean, compact: Boolean, square: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val accent = scheme.primary
-    val shape = RoundedCornerShape(22.dp)
+    val shape: Shape = if (square) RectangleShape else RoundedCornerShape(22.dp)
     val h = if (compact) 108.dp else 128.dp
-    val bg by animateColorAsState(if (selected) accent.copy(alpha = 0.16f) else scheme.surfaceContainer.copy(alpha = 0.58f), tween(240), label = "colBg")
-    val ring by animateColorAsState(if (selected) accent.copy(alpha = 0.85f) else glassEdge(), tween(240), label = "colRing")
+    var focused by remember { mutableStateOf(false) }
     Row(
-        Modifier
+        modifier
+            .tvFocusMemoryRegister()
             .height(h)
             .widthIn(min = if (compact) 196.dp else 228.dp)
-            .clip(shape)
-            .background(bg)
-            .border(if (selected) 1.5.dp else 1.dp, ring, shape)
+            .onFocusChanged { focused = it.isFocused }
+            // 无灰色衬底/无整卡边框：白框只圈左侧扇形海报图，站源名在框外
             .clickable(onClick = onClick)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MiniFan(pics, h - 24.dp)
+        Box(Modifier.libraryWhiteRing(if (square) RectangleShape else RoundedCornerShape(10.dp), focused)) {
+            MiniFan(pics, h - 24.dp, square)
+        }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.widthIn(max = 150.dp)) {
             Text(
@@ -1711,12 +2330,13 @@ private fun CollectionCard(title: String, count: Int, pics: List<String>, select
 }
 
 @Composable
-private fun MiniFan(pics: List<String>, height: Dp) {
+private fun MiniFan(pics: List<String>, height: Dp, square: Boolean = false) {
+    val fanShape: Shape = if (square) RectangleShape else RoundedCornerShape(10.dp)
     val w = height * (2f / 3f)
     val step = w * 0.34f
     val shown = pics.filter { it.isNotBlank() }.take(3)
     if (shown.isEmpty()) {
-        PosterImage(null, null, Modifier.width(w).height(height).clip(RoundedCornerShape(10.dp)))
+        PosterImage(null, null, Modifier.width(w).height(height).clip(fanShape))
         return
     }
     Box(Modifier.width(w + step * (shown.size - 1)).height(height)) {
@@ -1732,8 +2352,7 @@ private fun MiniFan(pics: List<String>, height: Dp) {
                         scaleY = s
                         transformOrigin = TransformOrigin(1f, 0.5f)
                     }
-                    .shadow(6.dp, RoundedCornerShape(10.dp))
-                    .clip(RoundedCornerShape(10.dp)),
+                    .clip(fanShape),
             ) {
                 PosterImage(shown[j], null, Modifier.fillMaxSize())
                 if (j > 0) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.18f * j)))
@@ -1752,9 +2371,12 @@ private fun PosterCard(
     meta: String,
     editing: Boolean,
     selected: Boolean,
+    /** 收藏 D 版：方角、无阴影、无焦点放大，白框只圈海报图 */
+    square: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onFocused: (() -> Unit)? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1771,18 +2393,24 @@ private fun PosterCard(
         label = "posterScale",
     )
     val ring by animateColorAsState(if (selected && editing) accent else Color.White.copy(alpha = 0.10f), tween(200), label = "posterRing")
-    val shape = RoundedCornerShape(14.dp)
+    val shape: Shape = if (square) RectangleShape else RoundedCornerShape(14.dp)
+    var focused by remember { mutableStateOf(false) }
+    // 焦点只白框不放大（与首页海报墙/收藏 D 版一致）：放大动画每记按键建层+整卡重绘
     Column(
-        modifier.combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick),
+        modifier
+            .tvFocusMemoryRegister()
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused?.invoke() }
+            .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick),
     ) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .graphicsLayer { scaleX = scale; scaleY = scale }
-                .shadow(12.dp, shape, ambientColor = Color.Black.copy(alpha = 0.20f), spotColor = Color.Black.copy(alpha = 0.34f))
+                // 按压/多选缩放动画时才挂图层，静止不挂：每卡常驻 graphicsLayer 是滚动掉帧大户
+                .then(if (scale != 1f) Modifier.graphicsLayer { scaleX = scale; scaleY = scale } else Modifier)
+                .libraryWhiteRing(shape, focused)
                 .clip(shape)
-                .border(if (selected && editing) 3.dp else 0.5.dp, ring, shape),
+                .border(if (selected && editing) 3.dp else 0.dp, ring, shape), // 无灰边框：未编辑时只有聚焦白框
         ) {
             PosterImage(pic, name, Modifier.fillMaxSize())
             overlay()
@@ -1986,10 +2614,11 @@ private fun Modifier.bleed(horizontal: Dp): Modifier = layout { measurable, cons
 @Composable
 private fun Eyebrow(text: String, trailing: String?, color: Color, pulse: Boolean) {
     val scheme = MaterialTheme.colorScheme
-    val transition = rememberInfiniteTransition(label = "pulse")
-    val a by transition.animateFloat(1f, 0.25f, infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "pulseA")
+    // 流畅版 TV：圆点不呼吸（无限动画常驻唤醒帧时钟）
+    val a = if (isTvDevice() || !pulse) 1f else rememberInfiniteTransition(label = "pulse")
+        .animateFloat(1f, 0.25f, infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "pulseA").value
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(8.dp).graphicsLayer { alpha = if (pulse) a else 1f }.clip(CircleShape).background(color))
+        Box(Modifier.size(8.dp).graphicsLayer { alpha = a }.clip(CircleShape).background(color))
         Spacer(Modifier.width(9.dp))
         Text(text, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = color, letterSpacing = 1.5.sp, maxLines = 1)
         if (!trailing.isNullOrBlank()) {
@@ -2066,11 +2695,15 @@ private fun HeroPrimaryButton(icon: ImageVector, text: String, onClick: () -> Un
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.96f else 1f, tween(120), label = "heroBtn")
+    var focused by remember { mutableStateOf(false) }
     Row(
         modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .height(if (compact) 44.dp else 54.dp)
-            .shadow(18.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.22f), spotColor = Color.Black.copy(alpha = 0.35f))
+            // requiredHeight：父列再挤也不许把按钮压扁
+            .requiredHeight(if (compact) 44.dp else 54.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocusHighlight(CircleShape)
+            .libraryWhiteRing(CircleShape, focused)
             .clip(CircleShape)
             .background(scheme.onBackground)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -2085,13 +2718,17 @@ private fun HeroPrimaryButton(icon: ImageVector, text: String, onClick: () -> Un
 }
 
 @Composable
-private fun GlassIconButton(icon: ImageVector, description: String, onClick: () -> Unit, size: Dp = 44.dp, tint: Color = Color.Unspecified) {
+private fun GlassIconButton(icon: ImageVector, description: String, onClick: () -> Unit, size: Dp = 44.dp, tint: Color = Color.Unspecified, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
+    var focused by remember { mutableStateOf(false) }
     Box(
-        Modifier
-            .size(size)
+        modifier
+            .requiredSize(size)
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocusHighlight(CircleShape)
+            .libraryWhiteRing(CircleShape, focused)
             .clip(CircleShape)
-            .background(scheme.surfaceContainer.copy(alpha = 0.66f))
+            .background(Color.White.copy(alpha = 0.13f))
             .border(1.dp, glassEdge(), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -2103,18 +2740,22 @@ private fun GlassIconButton(icon: ImageVector, description: String, onClick: () 
 private enum class PillStyle { Glass, Filled, Danger, DangerGhost }
 
 @Composable
-private fun TextPill(text: String, onClick: () -> Unit, style: PillStyle, enabled: Boolean = true) {
+private fun TextPill(text: String, onClick: () -> Unit, style: PillStyle, enabled: Boolean = true, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val (bg, fg) = when (style) {
-        PillStyle.Glass -> scheme.surfaceContainer.copy(alpha = 0.66f) to scheme.onSurface
+        PillStyle.Glass -> Color.White.copy(alpha = 0.13f) to scheme.onSurface
         PillStyle.Filled -> scheme.onBackground to scheme.background
         PillStyle.Danger -> SettingsTint.Red to Color.White
         PillStyle.DangerGhost -> SettingsTint.Red.copy(alpha = 0.12f) to SettingsTint.Red
     }
+    var focused by remember { mutableStateOf(false) }
     Box(
-        Modifier
+        modifier
             .height(44.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocusHighlight(CircleShape)
+            .libraryWhiteRing(CircleShape, focused)
             .clip(CircleShape)
             .background(bg)
             .then(if (style == PillStyle.Glass) Modifier.border(1.dp, glassEdge(), CircleShape) else Modifier)
@@ -2138,12 +2779,19 @@ private fun SearchPill(
 ) {
     val scheme = MaterialTheme.colorScheme
     val focus = remember { FocusRequester() }
+    val pillFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    var focused by remember { mutableStateOf(false) }
     Row(
         modifier
+            .focusRequester(pillFocus)
             .height(44.dp)
+            // 展开时焦点在输入框/关闭钮（后代）上，整条胶囊靠 hasFocus 亮白框
+            .onFocusChanged { focused = it.hasFocus }
+            .tvFocusHighlight(CircleShape)
+            .libraryWhiteRing(CircleShape, focused)
             .clip(CircleShape)
-            .background(scheme.surfaceContainer.copy(alpha = 0.66f))
+            .background(Color.White.copy(alpha = 0.13f))
             .border(1.dp, if (open) scheme.primary.copy(alpha = 0.6f) else glassEdge(), CircleShape)
             .clickable(enabled = !open) { onOpen(true) },
         verticalAlignment = Alignment.CenterVertically,
@@ -2155,6 +2803,8 @@ private fun SearchPill(
             BasicTextField(
                 value = query,
                 onValueChange = onQuery,
+                // TV 不弹系统输入法：点继续播放时别闪键盘
+                readOnly = isTvDevice(),
                 singleLine = true,
                 textStyle = TextStyle(color = scheme.onSurface, fontSize = 14.sp),
                 cursorBrush = SolidColor(scheme.primary),
@@ -2168,8 +2818,10 @@ private fun SearchPill(
                     }
                 },
             )
+            var closeFocused by remember { mutableStateOf(false) }
             Box(
-                Modifier.size(36.dp).clip(CircleShape).clickable {
+                Modifier.size(36.dp).onFocusChanged { closeFocused = it.isFocused }
+                    .tvFocusHighlight(CircleShape).libraryWhiteRing(CircleShape, closeFocused).clip(CircleShape).clickable {
                     onQuery("")
                     onOpen(false)
                     keyboard?.hide()
@@ -2181,45 +2833,70 @@ private fun SearchPill(
             Spacer(Modifier.width(4.dp))
         }
     }
-    LaunchedEffect(open) { if (open && query.isEmpty()) runCatching { focus.requestFocus() } }
+    var wasOpen by remember { mutableStateOf(open) }
+    LaunchedEffect(open) {
+        if (open && query.isEmpty()) runCatching { focus.requestFocus() }
+        // 关闭搜索时关闭钮/输入框被销毁，焦点还给搜索钮本身，不靠记忆恢复乱跳
+        if (!open && wasOpen) { delay(60); runCatching { pillFocus.requestFocus() } }
+        wasOpen = open
+    }
 }
 
 @Composable
-private fun <T> SegmentRow(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
-    val scheme = MaterialTheme.colorScheme
+private fun <T> SegmentRow(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, firstModifier: Modifier = Modifier, onVerticalMove: ((Int) -> Boolean)? = null) {
     Row(
         Modifier
             .clip(CircleShape)
-            .background(scheme.surfaceContainer.copy(alpha = 0.66f))
+            .background(Color.White.copy(alpha = 0.13f))
             .border(1.dp, glassEdge(), CircleShape)
             .padding(4.dp),
     ) {
-        options.forEach { (value, label) ->
-            val on = value == selected
-            val bg by animateColorAsState(if (on) scheme.onBackground else Color.Transparent, tween(220), label = "seg")
-            val fg by animateColorAsState(if (on) scheme.background else scheme.onSurfaceVariant, tween(220), label = "segFg")
-            Text(
-                label,
-                fontSize = 13.5.sp,
-                fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                color = fg,
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(bg)
-                    .clickable { onSelect(value) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            )
+        options.forEachIndexed { optionIndex, (value, label) ->
+            SegmentChip(
+                label = label,
+                selected = value == selected,
+                modifier = if (optionIndex == 0) firstModifier else Modifier,
+                onVerticalMove = onVerticalMove,
+            ) { onSelect(value) }
         }
     }
 }
 
 @Composable
-private fun ClosableChip(text: String, onClose: () -> Unit) {
+private fun SegmentChip(label: String, selected: Boolean, modifier: Modifier, onVerticalMove: ((Int) -> Boolean)?, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val bg by animateColorAsState(if (selected) scheme.onBackground else Color.Transparent, tween(220), label = "seg")
+    val fg by animateColorAsState(if (selected) scheme.background else scheme.onSurfaceVariant, tween(220), label = "segFg")
+    var focused by remember { mutableStateOf(false) }
+    Text(
+        label,
+        fontSize = 13.5.sp,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        color = fg,
+        maxLines = 1,
+        modifier = modifier
+            .libraryVerticalMove(onVerticalMove)
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocusHighlight(CircleShape)
+            .libraryWhiteRing(CircleShape, focused)
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+private fun ClosableChip(text: String, onClose: () -> Unit, onVerticalMove: ((Int) -> Boolean)? = null) {
     val accent = MaterialTheme.colorScheme.primary
+    var focused by remember { mutableStateOf(false) }
     Row(
         Modifier
             .height(36.dp)
+            .libraryVerticalMove(onVerticalMove)
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocusHighlight(CircleShape)
+            .libraryWhiteRing(CircleShape, focused)
             .clip(CircleShape)
             .background(accent.copy(alpha = 0.14f))
             .border(1.dp, accent.copy(alpha = 0.45f), CircleShape)
@@ -2247,8 +2924,9 @@ private fun NoResults(text: String) {
 private fun CinemaEmpty(icon: ImageVector, title: String, message: String) {
     val scheme = MaterialTheme.colorScheme
     val accent = scheme.primary
-    val transition = rememberInfiniteTransition(label = "emptyFloat")
-    val float by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "emptyY")
+    // 流畅版 TV：空状态图标不上下漂浮
+    val float = if (isTvDevice()) 0.5f else rememberInfiniteTransition(label = "emptyFloat")
+        .animateFloat(0f, 1f, infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "emptyY").value
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(max = 480.dp).padding(bottom = 48.dp)) {
         Box(Modifier.size(160.dp), contentAlignment = Alignment.Center) {
             Box(Modifier.fillMaxSize().drawBehind { drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.30f), Color.Transparent))) })
@@ -2256,7 +2934,6 @@ private fun CinemaEmpty(icon: ImageVector, title: String, message: String) {
                 Modifier
                     .graphicsLayer { translationY = (float - 0.5f) * 14.dp.toPx() }
                     .size(100.dp)
-                    .shadow(28.dp, RoundedCornerShape(32.dp), ambientColor = accent.copy(alpha = 0.4f), spotColor = accent.copy(alpha = 0.6f))
                     .clip(RoundedCornerShape(32.dp))
                     .background(Brush.linearGradient(listOf(accent, accent.copy(alpha = 0.62f)))),
                 contentAlignment = Alignment.Center,

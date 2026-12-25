@@ -15,7 +15,7 @@ object NodeProjectRuntime {
 
     @Synchronized
     fun get(): ProjectRuntime {
-        check(CapabilityBootstrap.hasCapability("node")) { "尚未安装 Node.js 运行时插件，请在插件管理中安装。" }
+        check(CapabilityBootstrap.hasCapability("node")) { "Node.js 运行时不可用。" }
         ReleaseIntegrity.requireCapability("node")
         instance?.let { return it }
         val loaded = try {

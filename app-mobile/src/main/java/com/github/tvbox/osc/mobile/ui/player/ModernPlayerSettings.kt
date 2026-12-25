@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LinearScale
@@ -129,6 +130,7 @@ internal fun ModernSettingsRoot(
                     ModernCell("光盘标题与章节", { openAfterDismiss(PlayerSheet.Disc) }, icon = Icons.Rounded.VideoSettings, iconTile = T.Orange, chevron = true)
                 }
             }
+            ModernCell("亮度", { openAfterDismiss(PlayerSheet.Brightness) }, icon = Icons.Rounded.Brightness6, iconTile = T.Orange, value = "左右键调", chevron = true)
             ModernCell("音轨", { openAfterDismiss(PlayerSheet.Audio) }, icon = Icons.Rounded.Audiotrack, iconTile = T.Red, value = "${session.tracks(TrackKind.Audio).size} 条", chevron = true)
             ModernCell("视轨", { openAfterDismiss(PlayerSheet.VideoTrack) }, icon = Icons.Rounded.VideoSettings, iconTile = T.Orange, value = "${session.tracks(TrackKind.Video).size} 条", chevron = true)
             ModernCell("字幕", { openAfterDismiss(PlayerSheet.Subtitle) }, icon = Icons.Rounded.Subtitles, iconTile = T.Green, value = if (session.subtitleOn) "已开启" else "关闭", chevron = true)
@@ -162,6 +164,7 @@ private fun QuickTile(label: String, icon: ImageVector, on: Boolean, modifier: M
     val fg = if (on) palette.onAccent else palette.label
     Column(
         modifier
+            .panelInitialFocus()
             .height(76.dp)
             .modernClick(pressed = 0.95f, onClick = onClick)
             .clip(RoundedCornerShape(16.dp))

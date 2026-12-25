@@ -1,7 +1,10 @@
 package com.github.tvbox.osc.mobile.ui.modern
 
 import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
-import androidx.compose.foundation.border
+import androidx.compose.ui.focus.onFocusChanged
+import com.github.tvbox.osc.mobile.ui.component.tvImageFocusRing
+import com.github.tvbox.osc.mobile.ui.component.TvFastFocusScroll
+import com.github.tvbox.osc.mobile.ui.component.tvFocusMemoryRegister
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,7 +70,7 @@ fun ModernFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpenItem: (
             }
             return@Column
         }
-        LazyVerticalGrid(
+        TvFastFocusScroll { LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(columns),
             contentPadding = PaddingValues(start = ModernTokens.PagePadding, end = ModernTokens.PagePadding, bottom = 108.dp),
@@ -90,7 +93,7 @@ fun ModernFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpenItem: (
                     },
                 )
             }
-        }
+        } }
     }
 
     if (confirmClear) {
@@ -125,8 +128,10 @@ fun ModernFavoriteScreen(vm: LibraryViewModel, onBack: () -> Unit, onOpenItem: (
 private fun FavoriteCard(item: FavoriteItem, onOpen: () -> Unit, onDelete: () -> Unit, onLongPress: () -> Unit) {
     val palette = modernPalette()
     val shape = RoundedCornerShape(ModernTokens.PosterRadius)
-    Column(Modifier.modernClick(pressed = 0.965f, onLongClick = onLongPress, onClick = onOpen)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(0.75f).clip(shape).border(0.6.dp, palette.separator, shape)) {
+    var focused by remember { mutableStateOf(false) }
+    // 白框只圈海报图，标题/收藏时间在框外；无灰边框/无阴影
+    Column(Modifier.tvFocusMemoryRegister().onFocusChanged { focused = it.hasFocus }.modernClick(pressed = 0.965f, onLongClick = onLongPress, highlight = false, onClick = onOpen)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(0.75f).tvImageFocusRing(shape, focused).clip(shape)) {
             ModernPoster(item.pic, item.name, Modifier.fillMaxSize())
             item.sourceName?.takeIf { it.isNotEmpty() }?.let {
                 PosterBadge(it, Modifier.align(Alignment.BottomStart).padding(6.dp))

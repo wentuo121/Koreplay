@@ -42,7 +42,7 @@ class RefreshFeedback internal constructor() {
 
     companion object {
         const val MIN_SPIN_MS = 650L
-        const val PULSE_MS = 560
+        const val PULSE_MS = 180 // 流畅版：刷新入场缩短，整屏图层动画不久留
     }
 }
 

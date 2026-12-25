@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.modern
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -18,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -42,7 +44,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 
 // ================================================================ 交互
 
@@ -76,17 +78,21 @@ fun Modifier.pressScale(source: MutableInteractionSource, pressed: Float = 0.96f
     }
 }
 
-/** 点按：按下缩小，无水波纹；可带长按 */
+/** 点按：按下缩小，无水波纹；可带长按。TV 焦点圈由 tvFocusHighlight 统一画在内容上层，
+ * 所有走 modernClick/rowClick 的海报卡、列表卡、分类胶囊、图标钮都已挂上，不要再叠一层。 */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.modernClick(
     enabled: Boolean = true,
     pressed: Float = 0.96f,
     role: Role? = Role.Button,
     onLongClick: (() -> Unit)? = null,
+    interactionSource: MutableInteractionSource? = null,
+    // 图文卡传 false：焦点框只包图片（整卡跟踪 focused 后 tvImageFocusRing 画图上），整卡不描边
+    highlight: Boolean = true,
     onClick: () -> Unit,
 ): Modifier = composed {
-    val source = remember { MutableInteractionSource() }
-    pressScale(source, pressed).combinedClickable(
+    val source = interactionSource ?: remember { MutableInteractionSource() }
+    (if (highlight) tvFocusHighlight() else Modifier).pressScale(source, pressed).combinedClickable(
         interactionSource = source,
         indication = null,
         enabled = enabled,
@@ -99,14 +105,8 @@ fun Modifier.modernClick(
 /** 列表行点按：按下整行压暗（iOS 表格行），不缩放 */
 fun Modifier.rowClick(enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
     val source = remember { MutableInteractionSource() }
-    val isPressed by source.collectIsPressedAsState()
-    val palette = modernPalette()
-    val bg by animateColorAsState(
-        if (isPressed) palette.fillStrong else Color.Transparent,
-        tween(if (isPressed) 0 else 220),
-        label = "rowPress",
-    )
-    background(bg).clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
+    // 全局无阴影/无灰色衬底：聚焦/按下不铺灰底，只留白框
+    tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 3.dp).clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
 }
 
 // ================================================================ 骨架屏
@@ -115,6 +115,7 @@ fun Modifier.rowClick(enabled: Boolean = true, onClick: () -> Unit): Modifier = 
 @Composable
 fun rememberShimmerBrush(): Brush {
     val palette = modernPalette()
+    if (isTvUi()) return Brush.linearGradient(listOf(palette.fill, palette.fill)) // 流畅版 TV 骨架静态
     val transition = rememberInfiniteTransition(label = "shimmer")
     val x by transition.animateFloat(
         initialValue = -600f,
@@ -154,13 +155,16 @@ fun ModernIconButton(
     onLongClick: (() -> Unit)? = null,
 ) {
     val palette = modernPalette()
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
     Box(
         modifier
-            .size(size)
-            .modernClick(enabled = enabled, pressed = 0.88f, onLongClick = onLongClick, onClick = onClick)
+            .size(maxOf(size, 36.dp))
+            .modernClick(enabled = enabled, pressed = 0.88f, onLongClick = onLongClick, onClick = onClick, interactionSource = interaction)
             .clip(CircleShape)
             .then(
                 when {
+                    focused -> Modifier.background(Color.White)
                     background != null -> Modifier.background(background)
                     filled -> Modifier.background(palette.fill)
                     else -> Modifier
@@ -171,7 +175,7 @@ fun ModernIconButton(
         Icon(
             icon,
             contentDescription = contentDescription,
-            tint = if (enabled) tint else tint.copy(alpha = 0.35f),
+            tint = if (!enabled) tint.copy(alpha = 0.35f) else if (focused) Color(0xFF141433) else tint,
             modifier = Modifier.size(iconSize),
         )
     }
@@ -299,7 +303,6 @@ fun ModernSegmented(
                 .offset(x = offset)
                 .width(segment)
                 .fillMaxHeight()
-                .shadow(2.dp, RoundedCornerShape(8.dp), ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.12f))
                 .clip(RoundedCornerShape(8.dp))
                 .background(if (palette.dark) Color.White.copy(alpha = 0.22f) else Color.White),
         )
@@ -310,6 +313,7 @@ fun ModernSegmented(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .tvFocusHighlight(RoundedCornerShape(8.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -351,6 +355,7 @@ fun ModernSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: 
     Box(
         Modifier
             .size(width = 50.dp, height = 30.dp)
+            .tvFocusHighlight(RoundedCornerShape(999.dp))
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .clip(RoundedCornerShape(999.dp))
             .background(track)
@@ -366,7 +371,6 @@ fun ModernSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: 
             Modifier
                 .offset(x = knob)
                 .size(26.dp)
-                .shadow(3.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.2f), spotColor = Color.Black.copy(alpha = 0.25f))
                 .clip(CircleShape)
                 .background(Color.White),
         )
@@ -378,6 +382,16 @@ fun ModernSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: 
 /** 正在播放的三根律动条 */
 @Composable
 fun EqualizerBars(color: Color, modifier: Modifier = Modifier, playing: Boolean = true) {
+    if (isTvUi()) { // 流畅版 TV 律动条静态高度
+        Row(modifier.size(width = 12.dp, height = 12.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.Bottom) {
+            listOf(0.5f, 0.9f, 0.65f).forEach { f ->
+                Box(Modifier.width(2.6.dp).fillMaxHeight(if (playing) f else 0.4f).clip(RoundedCornerShape(1.dp)).background(color))
+            }
+        }
+        return
+    }
     val transition = rememberInfiniteTransition(label = "eq")
     val bars = listOf(0, 160, 320).map { delay ->
         transition.animateFloat(

@@ -69,7 +69,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -598,12 +597,6 @@ private fun PearlEnvelopeStage(
                     modifier = Modifier
                         .fillMaxSize()
                         .zIndex(1f)
-                        .shadow(
-                            elevation = 26.dp,
-                            shape = shape,
-                            ambientColor = AuroraBlue.copy(alpha = 0.25f),
-                            spotColor = AuroraViolet.copy(alpha = 0.30f),
-                        )
                         .clip(shape)
                         .background(
                             Brush.linearGradient(
@@ -687,7 +680,6 @@ private fun PearlEnvelopeStage(
                             scaleX = 0.96f + paperSlide * 0.08f
                             scaleY = 0.96f + paperSlide * 0.08f
                         }
-                        .shadow(12.dp, RoundedCornerShape(14.dp), spotColor = AuroraBlue.copy(0.22f))
                         .clip(RoundedCornerShape(14.dp))
                         .background(PearlWhite)
                         .border(1.dp, PearlEdge, RoundedCornerShape(14.dp))
@@ -852,12 +844,6 @@ private fun PearlEnvelopeStage(
                         Box(
                             modifier = Modifier
                                 .size(68.dp)
-                                .shadow(
-                                    elevation = 16.dp,
-                                    shape = CircleShape,
-                                    ambientColor = AuroraRose.copy(0.45f),
-                                    spotColor = AuroraViolet.copy(0.50f),
-                                )
                                 .clip(CircleShape)
                                 .background(
                                     Brush.linearGradient(
@@ -1042,12 +1028,6 @@ private fun ModernLetterCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .shadow(
-                            elevation = if (burning) 0.dp else 28.dp,
-                            shape = cardShape,
-                            ambientColor = AuroraBlue.copy(alpha = 0.18f),
-                            spotColor = AuroraViolet.copy(alpha = 0.22f),
-                        )
                         .clip(cardShape)
                         .background(PearlWhite)
                         .border(1.dp, Color.White, cardShape),

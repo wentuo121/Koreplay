@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.detail
 
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -7,6 +8,12 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,8 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +48,7 @@ import com.github.tvbox.osc.mobile.ui.modern.ModernIcons
 import com.github.tvbox.osc.mobile.ui.modern.modernPalette
 import com.github.tvbox.osc.mobile.ui.player.CinemaIcons
 import com.github.tvbox.osc.mobile.ui.theme.LocalAccentTones
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 
 /** 页签文字行高；下面 3 的下划线 + 5 留白，总高 44 与经典一致 */
 private val TabTextRow = 36.dp
@@ -65,12 +71,16 @@ internal fun ModernDetailTabRow(
     onToggleFavorite: () -> Unit,
 ) {
     val palette = modernPalette()
+    // TV：页签行成焦点组，胶囊钮放大到遥控好落点（高度仍 44，不动面板锚点）
+    val tvUi = isTvUi()
+    val capsuleBtn = if (tvUi) 36.dp else 30.dp
     val accent = if (immersive) LocalAccentTones.current.dark else palette.accent
     val active = if (immersive) Color.White else palette.label
     val idle = if (immersive) Color.White.copy(alpha = 0.58f) else palette.secondary
     Row(
         Modifier
             .fillMaxWidth()
+            .then(if (tvUi) Modifier.focusGroup() else Modifier)
             .height(44.dp)
             .background(
                 if (immersive) Brush.verticalGradient(listOf(Color(0xE60E1116), Color(0x990E1116), Color(0x330E1116)))
@@ -93,15 +103,18 @@ internal fun ModernDetailTabRow(
                     spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
                     label = "detailTabBar",
                 )
+                var tabFocused by remember { mutableStateOf(false) }
                 Column(
                     Modifier
                         .testTag("detailTab$index")
+                        .onFocusChanged { tabFocused = it.isFocused }
+                        .background(if (tabFocused) Color.White else Color.Transparent, RoundedCornerShape(999.dp))
                         .selectable(selected = on, role = Role.Tab, onClick = { onSelect(index) })
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(Modifier.height(TabTextRow), contentAlignment = Alignment.Center) {
-                        Text(tabs[index], color = color, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(tabs[index], color = if (tabFocused) Color(0xFF141433) else color, fontSize = if (tvUi) 16.sp else 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                     Box(
                         Modifier
@@ -117,24 +130,24 @@ internal fun ModernDetailTabRow(
         Box(Modifier.height(TabTextRow), contentAlignment = Alignment.Center) {
             Row(
                 Modifier
-                    .height(30.dp)
+                    .height(capsuleBtn)
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (immersive) Color.White.copy(alpha = 0.12f) else palette.fill)
                     .padding(horizontal = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val tint = if (immersive) Color.White.copy(alpha = 0.88f) else palette.label
-                ModernIconButton(ModernIcons.DanmakuSearch, "弹幕搜索", onClick = onDanmakuSearch, size = 30.dp, iconSize = 17.dp, tint = tint, filled = false)
+                ModernIconButton(ModernIcons.DanmakuSearch, "弹幕搜索", onClick = onDanmakuSearch, size = capsuleBtn, iconSize = 17.dp, tint = tint, filled = false)
                 ModernIconButton(
                     if (danmakuOn) CinemaIcons.DanmakuOn else CinemaIcons.DanmakuOff,
                     if (danmakuOn) "关闭弹幕" else "开启弹幕",
                     onClick = onToggleDanmaku,
-                    size = 30.dp,
+                    size = capsuleBtn,
                     iconSize = 17.dp,
                     tint = if (danmakuOn) accent else tint,
                     filled = false,
                 )
-                FavoriteHeart(isFavorite, tint, onToggleFavorite)
+                FavoriteHeart(isFavorite, tint, onToggleFavorite, size = capsuleBtn)
             }
         }
     }
@@ -142,7 +155,7 @@ internal fun ModernDetailTabRow(
 
 /** 收藏爱心：点亮时弹一下 */
 @Composable
-private fun FavoriteHeart(on: Boolean, idleTint: Color, onClick: () -> Unit) {
+private fun FavoriteHeart(on: Boolean, idleTint: Color, onClick: () -> Unit, size: androidx.compose.ui.unit.Dp = 30.dp) {
     val scale = remember { Animatable(1f) }
     val first = remember { booleanArrayOf(true) }
     LaunchedEffect(on) {
@@ -163,7 +176,7 @@ private fun FavoriteHeart(on: Boolean, idleTint: Color, onClick: () -> Unit) {
             scaleX = scale.value
             scaleY = scale.value
         },
-        size = 30.dp,
+        size = size,
         iconSize = 17.dp,
         tint = if (on) ModernHeart else idleTint,
         filled = false,
