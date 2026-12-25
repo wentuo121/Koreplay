@@ -1,0 +1,88 @@
+{
+	"configurations" : 
+	[
+		{
+			"directories" : 
+			[
+				{
+					"build" : ".",
+					"childIndexes" : 
+					[
+						1
+					],
+					"jsonFile" : "directory-.-Debug-f5ebdc15457944623624.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.10.0"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						0
+					]
+				},
+				{
+					"build" : "koreDovi",
+					"jsonFile" : "directory-koreDovi-Debug-deb2a85c312d2f5d0195.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.10.0"
+					},
+					"parentIndex" : 0,
+					"projectIndex" : 0,
+					"source" : "/home/hatch/workspace/feiplay-tv-fluent/third_party/libdovi",
+					"targetIndexes" : 
+					[
+						1
+					]
+				}
+			],
+			"name" : "Debug",
+			"projects" : 
+			[
+				{
+					"directoryIndexes" : 
+					[
+						0,
+						1
+					],
+					"name" : "libffmpegJNI",
+					"targetIndexes" : 
+					[
+						0,
+						1
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 0,
+					"id" : "ffmpegJNI::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-ffmpegJNI-Debug-33a44f920702e43e1e03.json",
+					"name" : "ffmpegJNI",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 1,
+					"id" : "koreDovi::@a925e72a9fde479a09ec",
+					"jsonFile" : "target-koreDovi-Debug-03aca1d74be1db5a8a6a.json",
+					"name" : "koreDovi",
+					"projectIndex" : 0
+				}
+			]
+		}
+	],
+	"kind" : "codemodel",
+	"paths" : 
+	{
+		"build" : "/home/hatch/workspace/feiplay-tv-fluent/third_party/media3/libraries/decoder_ffmpeg/.cxx/Debug/4a614586/armeabi-v7a",
+		"source" : "/home/hatch/workspace/feiplay-tv-fluent/third_party/media3/libraries/decoder_ffmpeg/src/main/jni"
+	},
+	"version" : 
+	{
+		"major" : 2,
+		"minor" : 3
+	}
+}

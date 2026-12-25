@@ -1,0 +1,12 @@
+# ninja log v5
+1	395	1798092140847470256	CMakeFiles/ffmpegJNI.dir/ffcommon.cc.o	57f6c6807d9fd25e
+0	1571	1798092141961677232	CMakeFiles/ffmpegJNI.dir/ffmain.cc.o	60414fa923068729
+396	1769	1798092142155022324	CMakeFiles/ffmpegJNI.dir/ffvideo_libav.c.o	54760c8aa2ec7548
+1770	2083	1798092142534474997	koreDovi/CMakeFiles/koreDovi.dir/convert.cc.o	d22ef5d5855e521c
+1	2101	1798092142558022338	CMakeFiles/ffmpegJNI.dir/ffaudio.cc.o	8cd77fa020e05086
+2	2166	1798092142563575209	CMakeFiles/ffmpegJNI.dir/ffvideo.cc.o	c5d229bdc53c4b91
+2083	2283	1798092142740022344	/home/hatch/workspace/feiplay-tv-fluent/third_party/media3/libraries/decoder_ffmpeg/build/intermediates/cxx/Debug/4a614586/obj/armeabi-v7a/libkoreDovi.so	6c1b3bc3865c9e3f
+6	2392	1798092142848022348	CMakeFiles/ffmpegJNI.dir/ffvideo_frame.cc.o	9f979acddac4d8b4
+1576	2674	1798092143132427578	CMakeFiles/ffmpegJNI.dir/ffvideo_placebo.cc.o	3567cbdd9ebc210
+6	3550	1798092144000022388	CMakeFiles/ffmpegJNI.dir/ffvideo_gles.cc.o	7fb977682377b72c
+3551	3608	1798092144066022391	/home/hatch/workspace/feiplay-tv-fluent/third_party/media3/libraries/decoder_ffmpeg/build/intermediates/cxx/Debug/4a614586/obj/armeabi-v7a/libffmpegJNI.so	a33ad9ce1dbe2066

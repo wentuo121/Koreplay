@@ -1,0 +1,53 @@
+{
+  "buildFiles": [
+    "/home/hatch/workspace/feiplay-tv-fluent/third_party/libdovi/CMakeLists.txt",
+    "/home/hatch/workspace/feiplay-tv-fluent/third_party/media3/libraries/decoder_ffmpeg/src/main/jni/CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "/home/hatch/workspace/toolchain/android-sdk/cmake/3.22.1/bin/ninja",
+      "-C",
+      "/home/hatch/workspace/feiplay-tv-fluent/third_party/media3/libraries/decoder_ffmpeg/.cxx/Debug/4a614586/arm64-v8a",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "/home/hatch/workspace/toolchain/android-sdk/cmake/3.22.1/bin/ninja",
+    "-C",
+    "/home/hatch/workspace/feiplay-tv-fluent/third_party/media3/libraries/decoder_ffmpeg/.cxx/Debug/4a614586/arm64-v8a",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "ffmpegJNI::@6890427a1f51a3e7e1df": {
+      "toolchain": "toolchain",
+      "abi": "arm64-v8a",
+      "artifactName": "ffmpegJNI",
+      "output": "/home/hatch/workspace/feiplay-tv-fluent/third_party/media3/libraries/decoder_ffmpeg/build/intermediates/cxx/Debug/4a614586/obj/arm64-v8a/libffmpegJNI.so",
+      "runtimeFiles": [
+        "/home/hatch/workspace/feiplay-tv-fluent/third_party/media3/libraries/decoder_ffmpeg/src/main/jniLibs/arm64-v8a/libswresample.so",
+        "/home/hatch/workspace/feiplay-tv-fluent/third_party/media3/libraries/decoder_ffmpeg/src/main/jniLibs/arm64-v8a/libavcodec.so",
+        "/home/hatch/workspace/feiplay-tv-fluent/third_party/media3/libraries/decoder_ffmpeg/src/main/jniLibs/arm64-v8a/libavformat.so",
+        "/home/hatch/workspace/feiplay-tv-fluent/third_party/media3/libraries/decoder_ffmpeg/src/main/jniLibs/arm64-v8a/libavutil.so"
+      ]
+    },
+    "koreDovi::@a925e72a9fde479a09ec": {
+      "toolchain": "toolchain",
+      "abi": "arm64-v8a",
+      "artifactName": "koreDovi",
+      "output": "/home/hatch/workspace/feiplay-tv-fluent/third_party/media3/libraries/decoder_ffmpeg/build/intermediates/cxx/Debug/4a614586/obj/arm64-v8a/libkoreDovi.so",
+      "runtimeFiles": []
+    }
+  },
+  "toolchains": {
+    "toolchain": {
+      "cCompilerExecutable": "/home/hatch/workspace/toolchain/android-sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/clang.lld",
+      "cppCompilerExecutable": "/home/hatch/workspace/toolchain/android-sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++.lld"
+    }
+  },
+  "cFileExtensions": [
+    "c"
+  ],
+  "cppFileExtensions": [
+    "cc"
+  ]
+}
