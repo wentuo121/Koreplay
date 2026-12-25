@@ -222,6 +222,21 @@ if (mobileMaterialBytes.size() == 3) {
     wb.append('static const unsigned char uiEntry[' + entryName.length() + '] = {' + entryMasked.toString() + '};\n')
     wb.append('\n}\n}\n#endif\n')
     new File(mobileGuardMaterialDir, 'guard_wb.h').setText(wb.toString(), 'UTF-8')
+} else {
+    // mobile_guard.cpp includes guard_wb.h unconditionally, so a clean build without
+    // keystore.properties still needs the header. KOREPLAY_GUARD_MATERIAL is 0 in that
+    // case and analysisClean() fails closed, so this zero stub (same sizes as the real
+    // header: 11*16*257 table bytes, 57-byte uiEntry) only satisfies compile/link.
+    def wbStub = new StringBuilder()
+    wbStub.append('// Generated stub by tools/mobile-protection.gradle (no signing material); never checked in.\n')
+    wbStub.append('#ifndef KOREPLAY_GUARD_WB_H\n#define KOREPLAY_GUARD_WB_H\n\n')
+    wbStub.append('namespace kp_guard {\nnamespace wb {\n\n')
+    wbStub.append('struct Table { unsigned char mask; unsigned char data[256]; };\n\n')
+    wbStub.append('static const unsigned char sealed[32] = {};\n')
+    wbStub.append('static const unsigned char tablesBlob[' + (11 * 16 * 257) + '] = {};\n')
+    wbStub.append('static const unsigned char uiEntry[57] = {};\n')
+    wbStub.append('\n}\n}\n#endif\n')
+    new File(mobileGuardMaterialDir, 'guard_wb.h').setText(wbStub.toString(), 'UTF-8')
 }
 
 
