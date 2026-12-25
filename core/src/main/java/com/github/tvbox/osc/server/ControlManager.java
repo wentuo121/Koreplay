@@ -47,7 +47,8 @@ public class ControlManager {
         mContext = context;
     }
 
-    public String getAddress(boolean local) {
+    // 启动时在后台线程起服务，与 getAddress/stopServer 互斥，避免并发重复绑定/端口竞态
+    public synchronized String getAddress(boolean local) {
         if (mServer == null || !mServer.isStarting()) {
             startServer();
         }
@@ -57,7 +58,7 @@ public class ControlManager {
         return local ? mServer.getLoadAddress() : mServer.getServerAddress();
     }
 
-    public void startServer() {
+    public synchronized void startServer() {
         if (mServer != null && mServer.isStarting()) {
             return;
         }
@@ -115,7 +116,7 @@ public class ControlManager {
         } while (RemoteServer.serverPort < 9999);
     }
 
-    public void stopServer() {
+    public synchronized void stopServer() {
         if (mServer != null && mServer.isStarting()) {
             mServer.stop();
         }

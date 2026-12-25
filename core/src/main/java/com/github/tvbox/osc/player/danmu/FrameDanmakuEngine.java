@@ -48,11 +48,17 @@ final class FrameDanmakuEngine {
     /** 等待队列满了以后，特效还能再多排这么多条 */
     private static final int EFFECT_EXTRA_WAITING = 32;
     private static final double PREFETCH_MS = 600d;
-    private static final long MAX_WORK_NS = 1_500_000L;
+    private static final long MAX_WORK_NS = 1_000_000L;
     private static final int MAX_PREPARED = 64;
-    private static final int MAX_PREFETCH_PER_FRAME = 8;
+    private static final int MAX_PREFETCH_PER_FRAME = 4;
     private static final int MAX_ADMISSIONS_PER_FRAME = 24;
     private static final int MAX_ACTIVE = 192;
+    /** 同屏上限，TV 盒子弱 GPU 时由宿主调低 */
+    private int maxActive = MAX_ACTIVE;
+
+    void setMaxActive(int value) {
+        maxActive = Math.max(24, Math.min(MAX_ACTIVE, value));
+    }
     /** 拖动后补画的弹幕上限，太密时只取最近的 */
     private static final int MAX_CATCH_UP = 256;
     private static final int MAX_WAITING = 96;
@@ -109,6 +115,11 @@ final class FrameDanmakuEngine {
     private boolean lookPending;
     private boolean bitmapFallbackPending;
     private boolean dirty;
+    /** 当前帧 active 的包围盒（已裁到画布内）；空时 right<=left */
+    int drawLeft;
+    int drawTop;
+    int drawRight;
+    int drawBottom;
     private long frameNs;
     private double scrollDuration = 9000d;
     private double scrollVelocity = 0.2d;
@@ -372,6 +383,7 @@ final class FrameDanmakuEngine {
             prefetch(t);
         }
         layoutActive(t);
+        computeDrawBounds();
         dirty = true;
         return scheduleNext(t);
     }
@@ -428,7 +440,7 @@ final class FrameDanmakuEngine {
     /** 拖动后的补画分摊到多个 vsync，暂停时也会把待恢复内容做完。 */
     private void rebuildSome(double t) {
         int processed = 0;
-        while (rebuildCursor < rebuildTo && active.size() < MAX_ACTIVE) {
+        while (rebuildCursor < rebuildTo && active.size() < maxActive) {
             if (processed >= MAX_ADMISSIONS_PER_FRAME || (processed > 0 && System.nanoTime() >= workDeadlineNs)) return;
             processed++;
             int i = rebuildCursor++;
@@ -439,7 +451,7 @@ final class FrameDanmakuEngine {
         }
         // 高级弹幕有独立时长，不能用普通滚动窗口截断。
         int[] specials = comments.specialIndices;
-        while (rebuildSpecial < specials.length && active.size() < MAX_ACTIVE) {
+        while (rebuildSpecial < specials.length && active.size() < maxActive) {
             if (processed >= MAX_ADMISSIONS_PER_FRAME || (processed > 0 && System.nanoTime() >= workDeadlineNs)) return;
             processed++;
             int i = specials[rebuildSpecial++];
@@ -578,7 +590,7 @@ final class FrameDanmakuEngine {
 
     private void admitLive(double t) {
         int processed = 0;
-        while (!liveQueue.isEmpty() && active.size() < MAX_ACTIVE && processed < MAX_ADMISSIONS_PER_FRAME) {
+        while (!liveQueue.isEmpty() && active.size() < maxActive && processed < MAX_ADMISSIONS_PER_FRAME) {
             if (processed++ > 0 && System.nanoTime() >= workDeadlineNs) break;
             FrameSprite s = liveQueue.pollFirst();
             if (Double.isNaN(s.time)) s.time = t;
@@ -618,7 +630,7 @@ final class FrameDanmakuEngine {
                     recycle(waiting.remove(k));
                     continue;
                 }
-                if (active.size() >= MAX_ACTIVE || processed >= MAX_ADMISSIONS_PER_FRAME
+                if (active.size() >= maxActive || processed >= MAX_ADMISSIONS_PER_FRAME
                         || (processed > 0 && System.nanoTime() >= workDeadlineNs)) return;
                 processed++;
                 int result = place(s, t, t);
@@ -669,7 +681,7 @@ final class FrameDanmakuEngine {
             if (preparedCount == 0) preparedFrom = prefetchCursor;
         }
         int processed = 0;
-        while (cursor < n && data.time[cursor] <= t && active.size() < MAX_ACTIVE
+        while (cursor < n && data.time[cursor] <= t && active.size() < maxActive
                 && processed < MAX_ADMISSIONS_PER_FRAME) {
             if (processed++ > 0 && System.nanoTime() >= workDeadlineNs) break;
             int i = cursor++;
@@ -802,6 +814,38 @@ final class FrameDanmakuEngine {
         for (int i = n - 1; i >= write; i--) active.remove(i);
     }
 
+    /** 当前帧包围盒：宿主只清/只失效这一块（外加前几帧的并集防残影），不整屏 clear */
+    private void computeDrawBounds() {
+        int left = Integer.MAX_VALUE;
+        int top = Integer.MAX_VALUE;
+        int right = Integer.MIN_VALUE;
+        int bottom = Integer.MIN_VALUE;
+        for (int i = 0; i < active.size(); i++) {
+            FrameSprite s = active.get(i);
+            if ((!s.recorded && !s.drawUncached) || s.alpha <= 0f) continue;
+            float l = s.x - s.pad;
+            float t = s.y - s.pad;
+            float r = l + s.contentWidth;
+            float b = t + s.contentHeight;
+            if (r < 0f || l > width || b < 0f || t > height) continue;
+            // 特效气泡/花瓣和旋转可能略出精灵矩形，留安全边
+            int margin = s.rotation != 0f
+                    ? Math.max(s.contentWidth, s.contentHeight) / 2 : 16;
+            left = Math.min(left, (int) Math.floor(l) - margin);
+            top = Math.min(top, (int) Math.floor(t) - margin);
+            right = Math.max(right, (int) Math.ceil(r) + margin);
+            bottom = Math.max(bottom, (int) Math.ceil(b) + margin);
+        }
+        if (right == Integer.MIN_VALUE) {
+            drawLeft = drawTop = drawRight = drawBottom = 0;
+            return;
+        }
+        drawLeft = Math.max(0, left);
+        drawTop = Math.max(0, top);
+        drawRight = Math.min(width, right);
+        drawBottom = Math.min(height, bottom);
+    }
+
     /** 把当前帧画到 canvas 上；hardware 为 false 时（软件画布）改用位图录制 */
     void draw(Canvas canvas, boolean hardware) {
         if (!visible || !hasContent()) return;
@@ -819,6 +863,8 @@ final class FrameDanmakuEngine {
         for (int i = 0; i < n; i++) {
             FrameSprite s = active.get(i);
             if ((!s.recorded && !s.drawUncached) || s.alpha <= 0f) continue;
+            if (s.x - s.pad + s.contentWidth < 0f || s.x - s.pad > width
+                    || s.y - s.pad + s.contentHeight < 0f || s.y - s.pad > height) continue;
             if (s.recorded && (nodes ? s.node == null : s.bitmap == null)) continue;
             int save = canvas.save();
             canvas.translate(s.x - s.pad, s.y - s.pad);

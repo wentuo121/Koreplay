@@ -14,10 +14,10 @@ import java.util.HashMap;
 
 public class EpgUtil {
 
-    private static JsonObject epgDoc = null;
+    private static volatile JsonObject epgDoc = null;
     private static HashMap<String, JsonObject> epgHashMap = new HashMap<>();
 
-    public static void init() {
+    public static synchronized void init() {
         if(epgDoc != null)
             return;
         try {
@@ -50,6 +50,8 @@ public class EpgUtil {
     }
 
     public static String[] getEpgInfo(String channelName) {
+        // 启动时已延后到后台初始化；直播抢先用到时这里同步补齐，不返回空映射
+        if (epgDoc == null) init();
         try {
             if(epgHashMap.containsKey(channelName)){
                 JsonObject obj = epgHashMap.get(channelName);

@@ -418,7 +418,17 @@ public final class ExoMediaSourceHelper {
 
     /** Shares connections across sources without sharing their request properties. */
     private synchronized OkHttpClient getOkClient() {
-        if (mClient == null) mClient = new OkHttpClient.Builder().build();
+        if (mClient == null) {
+            okhttp3.Dispatcher dispatcher = new okhttp3.Dispatcher();
+            dispatcher.setMaxRequests(64);
+            dispatcher.setMaxRequestsPerHost(16);
+            mClient = new OkHttpClient.Builder()
+                    .dispatcher(dispatcher)
+                    .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                    .retryOnConnectionFailure(true)
+                    .build();
+        }
         return mClient;
     }
 

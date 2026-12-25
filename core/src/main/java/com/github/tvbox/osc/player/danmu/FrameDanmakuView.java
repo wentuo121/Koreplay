@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
+import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.hardware.display.DisplayManager;
 import android.os.Handler;
@@ -90,6 +91,16 @@ public final class FrameDanmakuView extends FrameLayout {
         super(context, attrs);
         displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
         engine = new FrameDanmakuEngine(getResources().getDisplayMetrics().density, FrameConfig.fromSettings());
+        // TV 盒子照蜂蜜TV的路子：弹幕不占主线程，独立渲染线程出帧，
+        // 主线程只管焦点/控件；同屏上限调低，弱 GPU 不掉帧。
+        android.content.res.Configuration cfg = getResources().getConfiguration();
+        boolean tv = (cfg.uiMode & android.content.res.Configuration.UI_MODE_TYPE_MASK)
+                == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+                || (cfg.smallestScreenWidthDp >= 540 && cfg.screenWidthDp > cfg.screenHeightDp);
+        if (tv) {
+            threadedRendering = true;
+            engine.setMaxActive(96);
+        }
         installLayer();
     }
 
@@ -336,6 +347,8 @@ public final class FrameDanmakuView extends FrameLayout {
     private final class WindowLayer extends View implements Layer, FrameDanmakuEngine.Host {
         private final Choreographer.FrameCallback callback = this::onFrame;
         private final Runnable wake = this::requestFrame;
+        private final Rect prevBounds = new Rect();
+        private final Rect dirtyBounds = new Rect();
         private boolean scheduled;
         private boolean disposed;
 
@@ -385,9 +398,16 @@ public final class FrameDanmakuView extends FrameLayout {
             scheduled = false;
             if (disposed) return;
             long next = engine.frame(ns);
-            if (engine.consumeDirty()) invalidate();
+            // 先登记下一 vsync 再送帧：送帧耗时越过 vsync 时也不会多跳一帧（一卡一卡）
             if (next == FrameDanmakuEngine.NEXT_VSYNC) requestFrame();
             else if (next > 0) wakeAfter(next);
+            if (engine.consumeDirty()) {
+                // 只失效弹幕包围盒与上一帧的并集，不整屏重绘
+                dirtyBounds.set(engine.drawLeft, engine.drawTop, engine.drawRight, engine.drawBottom);
+                dirtyBounds.union(prevBounds);
+                prevBounds.set(engine.drawLeft, engine.drawTop, engine.drawRight, engine.drawBottom);
+                if (!dirtyBounds.isEmpty()) invalidate(dirtyBounds);
+            }
         }
 
         @Override
@@ -413,6 +433,11 @@ public final class FrameDanmakuView extends FrameLayout {
         private Choreographer choreographer;
         /** 仅渲染线程读写 */
         private Surface surface;
+        /** 前几帧包围盒环：锁到的 buffer 是几帧前的，只清当前包围盒会留残影 */
+        private final Rect[] recentBounds = new Rect[8];
+        private final Rect clearBounds = new Rect();
+        private int recentIndex;
+        private boolean fullClearPending = true;
         private boolean scheduled;
         private volatile boolean disposing;
         private volatile boolean disposed;
@@ -481,9 +506,11 @@ public final class FrameDanmakuView extends FrameLayout {
             scheduled = false;
             if (disposed) return;
             long next = engine.frame(ns);
-            if (engine.consumeDirty()) present();
+            // 先登记下一 vsync 再 present：lockHardwareCanvas 等 buffer 越过 vsync 时
+            // 回调已排上，不会再多跳一帧造成一卡一卡
             if (next == FrameDanmakuEngine.NEXT_VSYNC) requestFrame();
             else if (next > 0) wakeAfter(next);
+            if (engine.consumeDirty()) present();
         }
 
         private void present() {
@@ -497,8 +524,26 @@ public final class FrameDanmakuView extends FrameLayout {
                 return;
             }
             try {
-                canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
+                // 只清当前+前 8 帧包围盒的并集（弹幕带），不整屏 clear；
+                // 新 Surface 首帧 buffer 内容未知，必须整屏清一次
+                clearBounds.set(engine.drawLeft, engine.drawTop, engine.drawRight, engine.drawBottom);
+                for (Rect recent : recentBounds) {
+                    if (recent != null) clearBounds.union(recent);
+                }
+                if (fullClearPending) {
+                    canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
+                    fullClearPending = false;
+                } else if (!clearBounds.isEmpty()) {
+                    int save = canvas.save();
+                    canvas.clipRect(clearBounds);
+                    canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
+                    canvas.restoreToCount(save);
+                }
                 engine.draw(canvas, true);
+                Rect slot = recentBounds[recentIndex];
+                if (slot == null) slot = recentBounds[recentIndex] = new Rect();
+                slot.set(engine.drawLeft, engine.drawTop, engine.drawRight, engine.drawBottom);
+                recentIndex = (recentIndex + 1) % recentBounds.length;
             } finally {
                 try {
                     target.unlockCanvasAndPost(canvas);
@@ -519,6 +564,7 @@ public final class FrameDanmakuView extends FrameLayout {
         public void onSurfaceTextureAvailable(@NonNull SurfaceTexture texture, int width, int height) {
             run(() -> {
                 surface = new Surface(texture);
+                fullClearPending = true;
                 engine.setSize(width, height);
                 engine.resetSurface();
             });
@@ -527,6 +573,7 @@ public final class FrameDanmakuView extends FrameLayout {
         @Override
         public void onSurfaceTextureSizeChanged(@NonNull SurfaceTexture texture, int width, int height) {
             run(() -> {
+                fullClearPending = true;
                 engine.setSize(width, height);
                 engine.resetSurface();
             });

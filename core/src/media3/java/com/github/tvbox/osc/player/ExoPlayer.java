@@ -123,10 +123,14 @@ public class ExoPlayer extends ExoMediaPlayer {
         int mode = Hawk.get(HawkConfig.EXO_BUFFER_MODE, 0);
         DefaultLoadControl.Builder builder = new DefaultLoadControl.Builder();
         if (mode == 1) {
-            builder.setBufferDurationsMs(15_000, DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, 1_000, 2_000);
-        } else if (mode == 2) {
-            builder.setBufferDurationsMs(60_000, 180_000, 3_000, 6_000)
-                    .setTargetBufferBytes(64 * 1024 * 1024);
+            builder.setBufferDurationsMs(15_000, 120_000, 1_000, 2_000)
+                    .setTargetBufferBytes(128 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(true);
+        } else {
+            // 默认/流畅：4K 高码率下旧默认字节上限会把加载掐到几十 KB/s，必须按时长优先+大缓冲
+            builder.setBufferDurationsMs(30_000, 300_000, 1_500, 3_000)
+                    .setTargetBufferBytes(384 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(true);
         }
         return builder.build();
     }
