@@ -76,6 +76,8 @@ public class Movie implements Serializable {
         public String episodeMetaJson;
         /** JSON 源 vod_play_detail/vodPlayDetail 原文，详情页用于切线路时动态切换简介 */
         public String playDetailJson;
+        /** 横版剧照（vod_pic_slide 等），大横幅优先于竖海报 pic */
+        public String backdrop;
 
         @XStreamAlias("dl")
         public static class UrlBean implements Serializable {

@@ -1,6 +1,8 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.github.tvbox.osc.mobile.ui.player.tvFrostedDialogContainer
+import com.github.tvbox.osc.mobile.ui.player.tvFrostedDialogModifier
 
 /** 同一份管理界面用于设置页和搜索面板，保存后立即生效。 */
 @Composable
@@ -55,7 +59,7 @@ internal fun LogvarSourceManager(onChanged: () -> Unit = {}) {
                 divider = index > 0,
                 onClick = { editing = source; editorOpen = true },
                 trailing = {
-                    IconButton(onClick = { save(sources.filterNot { it.id == source.id }) }) {
+                    IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), onClick = { save(sources.filterNot { it.id == source.id }) }) {
                         Icon(Icons.Rounded.Delete, contentDescription = "删除 ${source.name}")
                     }
                 },
@@ -70,6 +74,8 @@ internal fun LogvarSourceManager(onChanged: () -> Unit = {}) {
         var error by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { editorOpen = false },
+            modifier = tvFrostedDialogModifier(),
+            containerColor = tvFrostedDialogContainer() ?: MaterialTheme.colorScheme.surface,
             title = { Text(if (original == null) "添加 LogVar 地址" else "编辑 LogVar 地址") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -83,9 +89,9 @@ internal fun LogvarSourceManager(onChanged: () -> Unit = {}) {
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
-            dismissButton = { TextButton(onClick = { editorOpen = false }) { Text("取消") } },
+            dismissButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { editorOpen = false }) { Text("取消") } },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = {
                     val normalized = LogvarSources.normalizeUrl(url)
                     when {
                         normalized == null -> error = "请填写有效的 http:// 或 https:// 服务根地址"
@@ -107,12 +113,14 @@ internal fun LogvarSourceManager(onChanged: () -> Unit = {}) {
 internal fun LogvarSourceManageDialog(onChanged: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = tvFrostedDialogModifier(),
+        containerColor = tvFrostedDialogContainer() ?: MaterialTheme.colorScheme.surface,
         title = { Text("LogVar 弹幕接口管理") },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                 LogvarSourceManager(onChanged)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
+        confirmButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = onDismiss) { Text("完成") } },
     )
 }

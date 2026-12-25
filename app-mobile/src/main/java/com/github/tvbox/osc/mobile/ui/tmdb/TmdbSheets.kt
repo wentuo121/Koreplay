@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
 import androidx.compose.foundation.background
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -214,8 +215,8 @@ fun TmdbMatchFailedSheet(
                     keyboardActions = KeyboardActions(onSearch = { vm.search(query) }),
                     shape = RoundedCornerShape(12.dp),
                     colors = androidx.compose.material3.TextFieldDefaults.colors(
-                        focusedContainerColor = scheme.surfaceContainerHighest.copy(alpha = 0.5f),
-                        unfocusedContainerColor = scheme.surfaceContainerHighest.copy(alpha = 0.5f),
+                        focusedContainerColor = Color.White.copy(alpha = 0.13f),
+                        unfocusedContainerColor = Color.White.copy(alpha = 0.13f),
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent,
                     ),
@@ -324,8 +325,8 @@ fun TmdbEditMatchSheet(
                 keyboardActions = KeyboardActions(onSearch = { vm.search(query, type) }),
                 shape = RoundedCornerShape(12.dp),
                 colors = androidx.compose.material3.TextFieldDefaults.colors(
-                    focusedContainerColor = scheme.surfaceContainerHighest.copy(alpha = 0.5f),
-                    unfocusedContainerColor = scheme.surfaceContainerHighest.copy(alpha = 0.5f),
+                    focusedContainerColor = Color.White.copy(alpha = 0.13f),
+                    unfocusedContainerColor = Color.White.copy(alpha = 0.13f),
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
                 ),
@@ -338,11 +339,11 @@ fun TmdbEditMatchSheet(
                 listOf("multi" to "综合", "movie" to "电影", "tv" to "电视剧").forEach { (key, label) ->
                     val selected = type == key
                     Surface(
-                        color = if (selected) scheme.primary else scheme.surfaceContainerHighest.copy(alpha = 0.5f),
+                        color = if (selected) scheme.primary else Color.White.copy(alpha = 0.13f),
                         shape = RoundedCornerShape(20.dp),
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
-                            .clickable {
+                            .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable {
                                 type = key
                                 vm.search(query, key)
                             },
@@ -403,7 +404,7 @@ fun SearchResultRow(item: TmdbItem, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onClick),
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(

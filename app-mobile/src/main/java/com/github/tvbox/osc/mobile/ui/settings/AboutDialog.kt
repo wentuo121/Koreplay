@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,11 +31,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -46,7 +47,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private const val ProjectUrl = "https://github.com/ingriddaleusag-dotcom/Koreplay"
+private const val ProjectUrl = "https://github.com/wentuo121/Koreplay/tree/feiplay-tv"
+private const val UpstreamUrl = "https://github.com/ingriddaleusag-dotcom/Koreplay"
 private const val SiteUrl = "https://ingriddaleusag-dotcom.github.io/Koreplay-site"
 
 /*
@@ -59,6 +61,23 @@ internal fun AboutDialog(
     onOpenLetter: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
+    SettingsFormDialog(
+        icon = Icons.Rounded.Info,
+        iconColor = SettingsTint.Blue,
+        title = "关于 FeiPlay",
+        confirmText = "我知道了",
+        dismissText = null,
+        onConfirm = onDismiss,
+        onDismiss = onDismiss,
+        header = { AboutHero(version) },
+    ) {
+        AboutContent(onOpenLetter)
+    }
+}
+
+/** 关于页正文（弹窗与 TV 设置右栏共用） */
+@Composable
+internal fun AboutContent(onOpenLetter: (() -> Unit)? = null) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val openLink: (String) -> Unit = { url ->
@@ -66,17 +85,7 @@ internal fun AboutDialog(
             Toast.makeText(context, "无法打开链接，请使用浏览器访问项目地址", Toast.LENGTH_SHORT).show()
         }
     }
-
-    SettingsFormDialog(
-        icon = Icons.Rounded.Info,
-        iconColor = SettingsTint.Blue,
-        title = "关于 Koreplay",
-        confirmText = "我知道了",
-        dismissText = null,
-        onConfirm = onDismiss,
-        onDismiss = onDismiss,
-        header = { AboutHero(version) },
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // 链接
         Column(
             Modifier
@@ -84,7 +93,7 @@ internal fun AboutDialog(
                 .clip(RoundedCornerShape(18.dp))
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), RoundedCornerShape(18.dp)),
         ) {
-            AboutLinkRow(Icons.Rounded.Public, SettingsTint.Teal, "官网主页", SiteUrl.removePrefix("https://")) { openLink(SiteUrl) }
+            AboutLinkRow(Icons.Rounded.Public, SettingsTint.Teal, "上游项目 Koreplay", "ingriddaleusag-dotcom/Koreplay") { openLink(UpstreamUrl) }
             SettingsDivider(start = 60.dp)
             AboutLinkRow(Icons.Rounded.Code, SettingsTint.Indigo, "项目主页", "源码、下载与更新日志") { openLink(ProjectUrl) }
             if (onOpenLetter != null) {
@@ -95,8 +104,8 @@ internal fun AboutDialog(
 
         // 开源协议
         AboutLicenseCard(
-            onLicense = { openLink("$ProjectUrl/blob/main/LICENSE") },
-            onNotice = { openLink("$ProjectUrl/blob/main/NOTICE") },
+            onLicense = { openLink("https://github.com/wentuo121/Koreplay/blob/feiplay-tv/LICENSE") },
+            onNotice = { openLink("https://github.com/wentuo121/Koreplay/blob/feiplay-tv/NOTICE") },
         )
 
         SettingsFormHint(
@@ -143,7 +152,6 @@ private fun AboutHero(version: String) {
         Box(
             Modifier
                 .size(72.dp)
-                .shadow(14.dp, RoundedCornerShape(22.dp), ambientColor = scheme.primary.copy(alpha = 0.25f), spotColor = scheme.primary.copy(alpha = 0.35f))
                 .clip(RoundedCornerShape(22.dp))
                 .background(scheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
@@ -155,7 +163,7 @@ private fun AboutHero(version: String) {
             }
         }
         Spacer(Modifier.height(14.dp))
-        Text("Koreplay", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = scheme.onSurface)
+        Text("FeiPlay", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = scheme.onSurface)
         Spacer(Modifier.height(6.dp))
         Text(
             if (version.isBlank()) "开发版" else "版本 $version",
@@ -169,7 +177,7 @@ private fun AboutHero(version: String) {
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            "面向 Android 手机与平板的原生媒体播放器",
+            "面向 Android TV 的媒体播放器 · 基于 Koreplay 二次开发",
             fontSize = 12.5.sp,
             color = scheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -181,19 +189,22 @@ private fun AboutHero(version: String) {
 @Composable
 private fun AboutLinkRow(icon: ImageVector, color: Color, title: String, detail: String, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val interaction = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .background(if (focused) Color.White else Color.Transparent)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SettingsIconTile(icon, color, 32.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = scheme.onSurface)
+            Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = if (focused) Color(0xFF141433) else scheme.onSurface)
             Spacer(Modifier.height(2.dp))
-            Text(detail, fontSize = 12.sp, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(detail, fontSize = 12.sp, color = if (focused) Color(0xFF141433).copy(alpha = 0.7f) else scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))
         Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "打开$title", tint = scheme.onSurfaceVariant.copy(alpha = 0.55f), modifier = Modifier.size(17.dp))

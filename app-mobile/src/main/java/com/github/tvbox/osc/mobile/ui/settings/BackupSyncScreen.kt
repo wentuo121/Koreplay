@@ -93,9 +93,9 @@ fun BackupSyncScreen(
 
     val layout = windowLayout()
     // 和存储与缓存页同一个宽屏判定：横屏且够宽，或者本身就很宽（大平板竖屏）
-    val wide = layout.widthDp >= 720 && (layout.landscape || layout.widthDp >= 840)
+    val wide = !LocalSettingsEmbedded.current && layout.widthDp >= 720 && (layout.landscape || layout.widthDp >= 840)
 
-    Column(Modifier.fillMaxSize().horizontalSafePadding()) {
+    Column(Modifier.fillMaxSize().then(if (LocalSettingsEmbedded.current) Modifier else Modifier.horizontalSafePadding())) {
         Box(Modifier.readableWidth(if (wide) BackupWideMaxWidth else 4000.dp)) {
             SettingsTopBar(title = "备份与同步", onBack = onBack)
         }

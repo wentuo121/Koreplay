@@ -1,6 +1,8 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
 import androidx.compose.foundation.background
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,13 +14,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.focusable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.input.key.*
+import androidx.compose.foundation.gestures.animateScrollBy
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Commit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,13 +46,29 @@ import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
 fun ChangelogScreen(onBack: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val grouped = ChangelogData.entries.groupBy { it.date }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val listFocus = remember { FocusRequester() }
+    val embeddedPane = LocalSettingsEmbedded.current
+    LaunchedEffect(Unit) { if (!embeddedPane) { delay(180); runCatching { listFocus.requestFocus() } } }
     SettingsListPage(title = "更新日志", onBack = onBack) {
         LazyColumn(
-            Modifier
+            state = listState,
+            modifier = Modifier
+                .focusRequester(listFocus)
+                .onPreviewKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown) false else when (e.key) {
+                        Key.DirectionDown -> if (listState.canScrollForward) { scope.launch { listState.animateScrollBy(520f) }; true } else false
+                        Key.DirectionUp -> if (listState.canScrollBackward) { scope.launch { listState.animateScrollBy(-520f) }; true } else false
+                        else -> false
+                    }
+                }
+                .focusable()
+                .tvHasFocusRing(RoundedCornerShape(12.dp))
                 .fillMaxSize()
-                .horizontalSafePadding()
+                .then(if (embeddedPane) Modifier else Modifier.horizontalSafePadding())
                 .readableWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = if (embeddedPane) 2.dp else 16.dp),
         ) {
             item {
                 Column(Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp, bottom = 12.dp)) {

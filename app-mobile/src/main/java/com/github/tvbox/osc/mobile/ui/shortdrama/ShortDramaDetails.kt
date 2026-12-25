@@ -1,6 +1,12 @@
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
 import android.app.Activity
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusGroup
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
@@ -54,6 +60,7 @@ import com.github.tvbox.osc.mobile.ui.detail.parseVodLinks
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -106,24 +113,39 @@ fun ShortDramaDetailScreen(
     val playWork: (JSONObject) -> Unit = { work -> onPlay(work.toDramaWork(item.sourceKey)) }
     val accent = runCatching { Color(android.graphics.Color.parseColor(info.text("color"))) }.getOrDefault(DramaRed)
     val tint = lerp(accent, Color.Black, if (accent.luminance() > .45f) .62f else .4f)
+    val detailBackFocus = remember(item.sourceKey, item.id) { FocusRequester() }
+    val detailPlayFocus = remember(item.sourceKey, item.id) { FocusRequester() }
+    LaunchedEffect(item.sourceKey, item.id, actor, allReviews) {
+        if (actor != null || allReviews) return@LaunchedEffect
+        repeat(12) {
+            withFrameNanos { }
+            if (runCatching { detailPlayFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+            kotlinx.coroutines.delay(60)
+        }
+        runCatching { detailBackFocus.requestFocus() }
+    }
     DramaPageBackdrop {
         val palette = dramaPalette()
         SystemBarIconClaim(lightIcons = !wide || palette.lightContent)
+        // 演员/剧评页覆盖时下层详情阻断焦点进入
+        Box(Modifier.fillMaxSize().focusGroup()
+            .focusProperties { if (actor != null || allReviews) onEnter = { FocusRequester.Cancel } }) {
         if (wide) {
             Row(Modifier.fillMaxSize()) {
                 Box(Modifier.width((config.screenWidthDp * .34f).coerceIn(300f, 420f).dp).fillMaxHeight()) {
                     DramaCoverBackdrop(cover, tint, Modifier.matchParentSize(), fadeTo = Color.Black.copy(alpha = .35f))
-                    Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 56.dp, bottom = 24.dp),
+                    Column(Modifier.fillMaxSize().statusBarsPadding().focusProperties { canFocus = false }.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 56.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        DramaDetailPoster(cover, Modifier.width(124.dp).aspectRatio(.72f))
-                        DramaHeaderText(title, info)
+                        DramaDetailPoster(cover, Modifier.width(160.dp).aspectRatio(.72f))
+                        DramaHeaderText(title, info, large = true)
+                        DramaPillButton("播放", { onPlay(item) }, Modifier.focusRequester(detailPlayFocus), icon = Icons.Rounded.PlayArrow)
                         DramaBadges(info.entries("badges")) { badge = it }
                         DramaStats(info.rows("stats"))
                         if (info.text("record").isNotEmpty()) Text("备案号 ${info.text("record")}", color = Color.White.copy(alpha = .5f), fontSize = 10.5.sp)
                     }
-                    DramaDetailTopBar("", back, Color.White)
+                    DramaDetailTopBar("", back, Color.White, detailBackFocus)
                 }
-                Column(Modifier.weight(1f).fillMaxHeight().statusBarsPadding().verticalScroll(rememberScrollState())
+                Column(Modifier.weight(1f).fillMaxHeight().statusBarsPadding().focusProperties { canFocus = false }.verticalScroll(rememberScrollState())
                     .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 36.dp)) {
                     DramaInfoBody(info, refreshing, related, relatedLoading, palette, { actor = it }, { allReviews = true }, playWork, onOpenLink)
                 }
@@ -142,6 +164,8 @@ fun ShortDramaDetailScreen(
                                 Spacer(Modifier.width(14.dp))
                                 Column(Modifier.weight(1f).padding(top = 2.dp)) { DramaHeaderText(title, info) }
                             }
+                            Spacer(Modifier.height(16.dp))
+                            DramaPillButton("播放", { onPlay(item) }, Modifier.focusRequester(detailPlayFocus), icon = Icons.Rounded.PlayArrow)
                             if (refreshing) { Spacer(Modifier.height(16.dp)); LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = Color.White.copy(alpha = .8f), trackColor = Color.White.copy(alpha = .15f)) }
                             if (info.entries("badges").isNotEmpty()) { Spacer(Modifier.height(16.dp)); DramaBadges(info.entries("badges")) { badge = it } }
                             if (info.rows("stats").isNotEmpty()) { Spacer(Modifier.height(16.dp)); DramaStats(info.rows("stats")) }
@@ -157,9 +181,10 @@ fun ShortDramaDetailScreen(
             }
             // Over the cover the bar is white; once the cover scrolls away it takes the page colors.
             Box(Modifier.fillMaxWidth().then(if (collapsed) Modifier.background(if (palette.wallpaper) palette.bar else palette.background) else Modifier)) {
-                DramaDetailTopBar(if (collapsed) title else "", back, if (collapsed) palette.text else Color.White)
+                DramaDetailTopBar(if (collapsed) title else "", back, if (collapsed) palette.text else Color.White, detailBackFocus)
             }
             if (collapsed) SystemBarIconClaim(lightIcons = palette.lightContent)
+        }
         }
         if (allReviews) DramaReviewPage(item.sourceKey, item.id, info, { allReviews = false })
         actor?.let { celebrity -> DramaActorPage(item.sourceKey, celebrity, { actor = null }, playWork) }
@@ -170,7 +195,7 @@ fun ShortDramaDetailScreen(
             AlertDialog(onDismissRequest = { badge = null }, containerColor = sheet.background, titleContentColor = sheet.text, textContentColor = sheet.secondary,
                 shape = RoundedCornerShape(18.dp), title = { Text(value.text("text"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
                 text = { Text(value.text("intro"), fontSize = 14.sp, lineHeight = 21.sp) },
-                confirmButton = { TextButton(onClick = { badge = null }) { Text("知道了", color = sheet.accent) } })
+                confirmButton = { TextButton(onClick = { badge = null }, modifier = Modifier.tvHasFocusRing(CircleShape)) { Text("知道了", color = sheet.accent) } })
         }
     }
 }
@@ -179,8 +204,9 @@ fun ShortDramaDetailScreen(
 @Composable
 private fun DramaCoverBackdrop(cover: String, tint: Color, modifier: Modifier, fadeTo: Color) {
     Box(modifier.background(tint)) {
-        if (cover.isNotEmpty()) AsyncImage(model = rememberPicModel(cover), contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().blur(36.dp))
+        // 流畅版 TV：64px 小图解码拉满屏本身就是柔的，不做全屏实时 blur(36)
+        if (cover.isNotEmpty()) AsyncImage(model = rememberPicModel(cover, sizePx = if (isTvUi()) 64 else 480), contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().then(if (isTvUi()) Modifier else Modifier.blur(36.dp)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             0f to Color.Black.copy(alpha = .5f), .55f to Color.Black.copy(alpha = .42f), .82f to lerp(Color.Black.copy(alpha = .42f), fadeTo, .55f), 1f to fadeTo,
         )))
@@ -188,8 +214,8 @@ private fun DramaCoverBackdrop(cover: String, tint: Color, modifier: Modifier, f
 }
 
 @Composable
-private fun DramaHeaderText(title: String, info: JSONObject) {
-    Text(title, color = Color.White, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, maxLines = 3,
+private fun DramaHeaderText(title: String, info: JSONObject, large: Boolean = false) {
+    Text(title, color = Color.White, fontSize = if (large) 27.sp else 20.sp, lineHeight = if (large) 34.sp else 26.sp, fontWeight = FontWeight.Bold, maxLines = 3,
         overflow = TextOverflow.Ellipsis, style = DramaVideoText)
     val subtitle = info.strings("sub_titles").joinToString("  ·  ")
     if (subtitle.isNotEmpty()) {
@@ -214,7 +240,7 @@ private fun DramaHeaderText(title: String, info: JSONObject) {
 
 @Composable
 private fun DramaDetailPoster(url: String, modifier: Modifier) {
-    Box(modifier.shadow(12.dp, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = .12f)), contentAlignment = Alignment.Center) {
+    Box(modifier.shadow(if (isTvUi()) 0.dp else 12.dp, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = .12f)), contentAlignment = Alignment.Center) {
         Icon(Icons.Rounded.MovieFilter, null, tint = Color.White.copy(alpha = .4f), modifier = Modifier.size(30.dp))
         DramaPicture(url, Modifier.fillMaxSize())
     }
@@ -234,7 +260,7 @@ private fun DramaInfoBody(info: JSONObject, loading: Boolean, related: List<JSON
         Spacer(Modifier.height(14.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             itemsIndexed(actors) { _, celebrity ->
-                Column(Modifier.width(68.dp).clip(RoundedCornerShape(8.dp)).clickable { onActor(celebrity) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.width(68.dp).clip(RoundedCornerShape(8.dp)).tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { onActor(celebrity) }, horizontalAlignment = Alignment.CenterHorizontally) {
                     DramaAvatar(celebrity.text("avatar"), 60.dp, palette)
                     Spacer(Modifier.height(8.dp))
                     Text(celebrity.text("name"), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -269,7 +295,7 @@ private fun DramaInfoBody(info: JSONObject, loading: Boolean, related: List<JSON
             }
         }
         reviews.take(3).forEach { review -> Spacer(Modifier.height(10.dp)); DramaReviewCard(review, 4, palette) }
-        if (reviews.isEmpty() && total > 0) Text("查看 $total 条剧评", Modifier.clickable(onClick = onReviews).padding(top = 10.dp), color = palette.accent, fontSize = 13.sp)
+        if (reviews.isEmpty() && total > 0) Text("查看 $total 条剧评", Modifier.tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onReviews).padding(top = 10.dp), color = palette.accent, fontSize = 13.sp)
         Spacer(Modifier.height(28.dp))
     }
     if (relatedLoading || related.isNotEmpty()) {
@@ -286,7 +312,7 @@ private fun DramaInfoBody(info: JSONObject, loading: Boolean, related: List<JSON
 
 @Composable
 private fun DramaMoreLink(text: String, palette: DramaPalette, onClick: () -> Unit) {
-    Row(Modifier.clip(CircleShape).clickable(onClick = onClick).padding(start = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.clip(CircleShape).tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onClick).padding(start = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, fontSize = 13.sp, color = palette.secondary)
         Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = palette.secondary)
     }
@@ -309,7 +335,7 @@ private fun DramaBadges(badges: List<JSONObject>, onClick: (JSONObject) -> Unit)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         badges.forEach { badge ->
             Row(Modifier.clip(CircleShape).background(Color.White.copy(alpha = .14f)).border(.5.dp, Color.White.copy(alpha = .2f), CircleShape)
-                .clickable(enabled = badge.text("intro").isNotEmpty()) { onClick(badge) }.padding(start = 6.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                .tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(enabled = badge.text("intro").isNotEmpty()) { onClick(badge) }.padding(start = 6.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (badge.text("icon").isNotEmpty()) { DramaPicture(badge.text("icon"), Modifier.size(16.dp), ContentScale.Fit); Spacer(Modifier.width(5.dp)) }
                 Text(badge.text("text"), fontSize = 11.5.sp, color = Color.White, fontWeight = FontWeight.Medium)
@@ -342,7 +368,7 @@ private fun DramaExpandableText(title: String, body: String, lines: Int, palette
         Row(verticalAlignment = Alignment.CenterVertically) {
             DramaSectionTitle(title, palette = palette)
             Spacer(Modifier.weight(1f))
-            if (body.length > 90) Row(Modifier.clip(CircleShape).clickable { expanded = !expanded }.padding(start = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (body.length > 90) Row(Modifier.clip(CircleShape).tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { expanded = !expanded }.padding(start = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (expanded) "收起" else "展开", fontSize = 13.sp, color = palette.secondary)
                 Icon(if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, null, Modifier.size(18.dp), tint = palette.secondary)
             }
@@ -437,7 +463,7 @@ private fun DramaReviewCard(review: JSONObject, previewLines: Int, palette: Dram
             Spacer(Modifier.height(10.dp))
             SelectionContainer { Text(body, fontSize = 14.sp, lineHeight = 22.sp, color = palette.text.copy(alpha = .86f),
                 maxLines = if (expanded) Int.MAX_VALUE else previewLines, overflow = TextOverflow.Ellipsis) }
-            if (body.length > previewLines * 26) Text(if (expanded) "收起" else "展开全文", Modifier.clickable { expanded = !expanded }.padding(top = 6.dp),
+            if (body.length > previewLines * 26) Text(if (expanded) "收起" else "展开全文", Modifier.tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { expanded = !expanded }.padding(top = 6.dp),
                 color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -524,7 +550,7 @@ private fun DramaActorPage(sourceKey: String, celebrity: JSONObject, onBack: () 
         if (wide) Row(Modifier.fillMaxSize()) {
             Box(Modifier.width((config.screenWidthDp * .34f).coerceIn(300f, 400f).dp).fillMaxHeight()) {
                 DramaCoverBackdrop(avatar, lerp(DramaRed, Color.Black, .55f), Modifier.matchParentSize(), fadeTo = Color.Black.copy(alpha = .4f))
-                Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 60.dp, bottom = 24.dp)) { header() }
+                Column(Modifier.fillMaxSize().statusBarsPadding().focusProperties { canFocus = false }.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 60.dp, bottom = 24.dp)) { header() }
                 DramaDetailTopBar("", onBack, Color.White)
             }
             LazyVerticalGrid(columns = GridCells.Adaptive(110.dp), modifier = Modifier.weight(1f).statusBarsPadding(),
@@ -560,14 +586,14 @@ private fun DramaActorPage(sourceKey: String, celebrity: JSONObject, onBack: () 
             AlertDialog(onDismissRequest = { badge = null }, containerColor = sheet.background, titleContentColor = sheet.text, textContentColor = sheet.secondary,
                 shape = RoundedCornerShape(18.dp), title = { Text(value.text("text"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
                 text = { Text(value.text("intro"), fontSize = 14.sp, lineHeight = 21.sp) },
-                confirmButton = { TextButton(onClick = { badge = null }) { Text("知道了", color = sheet.accent) } })
+                confirmButton = { TextButton(onClick = { badge = null }, modifier = Modifier.tvHasFocusRing(CircleShape)) { Text("知道了", color = sheet.accent) } })
         }
     }
 }
 
 @Composable
 private fun DramaWorkCard(work: JSONObject, modifier: Modifier, palette: DramaPalette, onPlay: (JSONObject) -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = work.text("id").isNotEmpty()) { onPlay(work) }) {
+    Column(modifier.clip(RoundedCornerShape(8.dp)).tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(enabled = work.text("id").isNotEmpty()) { onPlay(work) }) {
         Box(Modifier.fillMaxWidth().aspectRatio(.72f).clip(RoundedCornerShape(8.dp)).background(palette.fill), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.MovieFilter, null, tint = palette.tertiary.copy(alpha = .6f), modifier = Modifier.size(26.dp))
             DramaPicture(work.text("cover"), Modifier.fillMaxSize())
@@ -591,9 +617,9 @@ private fun DramaDetailCard(palette: DramaPalette, content: @Composable () -> Un
 }
 
 @Composable
-private fun DramaDetailTopBar(title: String, onBack: () -> Unit, tint: Color) {
+private fun DramaDetailTopBar(title: String, onBack: () -> Unit, tint: Color, backFocus: FocusRequester? = null) {
     Row(Modifier.fillMaxWidth().statusBarsPadding().height(52.dp).padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", Modifier.size(20.dp), tint = tint) }
+        IconButton(onClick = onBack, modifier = (if (backFocus != null) Modifier.focusRequester(backFocus) else Modifier).tvHasFocusRing(CircleShape)) { Icon(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", Modifier.size(20.dp), tint = tint) }
         Text(title, color = tint, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     }
 }

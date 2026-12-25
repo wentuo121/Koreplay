@@ -11,7 +11,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -58,7 +57,7 @@ internal fun TrailerTimeline(
                 stateDescription = "$elapsedText / $totalText"
             },
             thumb = {
-                Box(Modifier.size(if (dragged == null) 11.dp else 16.dp).shadow(3.dp, CircleShape).background(ink, CircleShape))
+                Box(Modifier.size(if (dragged == null) 11.dp else 16.dp).background(ink, CircleShape))
             },
             track = { slider ->
                 Canvas(Modifier.fillMaxWidth().height(4.dp)) {

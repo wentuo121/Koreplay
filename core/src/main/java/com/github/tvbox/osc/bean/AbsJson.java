@@ -65,6 +65,9 @@ public class AbsJson implements Serializable {
         public String vod_pic_screenshot; //: null
         public String vod_pic_slide; //: ""
         public String vod_pic_thumb; //: ""
+        /** 非标准源的横图别名（backdrop / pic_slide），大横幅优先于竖海报 */
+        public String backdrop;
+        public String pic_slide;
         public String vod_play_from; //: "dbyun$$$dbm3u8"
         public String vod_play_note; //: "$$$"
         public String vod_play_server; //: "no$$$no"
@@ -144,6 +147,9 @@ public class AbsJson implements Serializable {
             video.type = type_name;
             // video.dt = vod_play_from == null ? "" : vod_play_from.replace("$$$", ",");
             video.pic = vod_pic;
+            // 横图：轮播图/剧照优先，别名兜底；和竖海报同图时当没有，避免横幅拿竖图硬裁
+            String slide = firstNonBlank(vod_pic_slide, vod_pic_screenshot, backdrop, pic_slide);
+            video.backdrop = slide.equals(vod_pic == null ? "" : vod_pic.trim()) ? "" : slide;
             video.lang = vod_lang;
             video.area = vod_area;
             try {

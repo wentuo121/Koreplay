@@ -1,6 +1,8 @@
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -100,7 +102,7 @@ fun ShortDramaSourceAssignments(onBack: () -> Unit) {
             placeholder = "搜索站源",
             leadingIcon = { Icon(Icons.Rounded.Search, null, modifier = Modifier.size(20.dp)) },
             trailingIcon = if (query.isNotEmpty()) {
-                { IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "清空搜索") } }
+                { IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), onClick = { query = "" }) { Icon(Icons.Rounded.Close, "清空搜索") } }
             } else {
                 null
             },
@@ -172,7 +174,7 @@ fun ShortDramaSourceAssignments(onBack: () -> Unit) {
             placeholder = "搜索站源",
             leadingIcon = { Icon(Icons.Rounded.Search, null, modifier = Modifier.size(20.dp)) },
             trailingIcon = if (query.isNotEmpty()) {
-                { IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "清空搜索") } }
+                { IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), onClick = { query = "" }) { Icon(Icons.Rounded.Close, "清空搜索") } }
             } else {
                 null
             },
@@ -265,7 +267,7 @@ private fun ManualSourceCard(source: SourceBean, selected: Boolean, onToggle: ()
             Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
                 Text(source.name, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(2.dp))
-                Text(if (selected) "已加入短剧" else "点击加入", fontSize = 11.5.sp, color = if (selected) accent else scheme.onSurfaceVariant, maxLines = 1)
+                Text(if (selected) "已加入短剧" else "点击加入", fontSize = 11.5.sp, color = if (selected) Color.White else scheme.onSurfaceVariant, maxLines = 1)
             }
             Checkbox(
                 checked = selected,

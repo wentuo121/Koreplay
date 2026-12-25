@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -74,7 +74,6 @@ fun TmdbGlassPanelSheet(
                 .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
                 .fillMaxWidth()
                 .height(sheetHeight)
-                .shadow(elevation = 20.dp, shape = panelShape, ambientColor = Color.Black.copy(alpha = 0.16f), spotColor = Color.Black.copy(alpha = 0.16f))
                 .clip(panelShape)
                 // 实底深色玻璃（与剧情侧板 0xFF16181D 一致）：磨砂白玻璃在亮图上会看不清字
                 .background(Color(0xF214181D))
@@ -165,7 +164,7 @@ internal fun BoxScope.TmdbFrostedBackdrop(artwork: PortraitSheetArtwork, shape: 
         if (android.os.Build.VERSION.SDK_INT >= 31 && artwork.url.isNotEmpty()) {
             AsyncImage(
                 model = rememberPicModel(artwork.url, sizePx = 128), contentDescription = null,
-                contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().blur(30.dp),
+                contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().then(if (isTvUi()) Modifier else Modifier.blur(30.dp)), // 流畅版 TV 128px 小图拉大即柔，不实时模糊
             )
         }
     }

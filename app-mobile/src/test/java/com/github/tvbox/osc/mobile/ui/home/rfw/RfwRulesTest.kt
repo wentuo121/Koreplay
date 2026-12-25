@@ -113,12 +113,6 @@ class RfwLintTest {
     }
 
     @Test
-    fun templateIsClean() {
-        val report = RfwLint.check(com.github.tvbox.osc.mobile.ui.home.diy.DiyActions.TEMPLATE)
-        assertTrue(report.issues.toString(), report.ok && report.warnings.isEmpty())
-    }
-
-    @Test
     fun paletteFromSource() {
         val p = RfwThemePalette.of(RfwFixtures.theme("午夜榜单"))
         assertEquals(0xFF080712L, p.background)

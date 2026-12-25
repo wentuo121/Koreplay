@@ -22,6 +22,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.Segment
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import androidx.compose.foundation.shape.RoundedCornerShape
 
 internal val PlayerSession.visibleSegments get() = segments.filter {
     when (it.kind) {
@@ -80,7 +82,9 @@ internal fun rememberSegmentAction(
     return {
         GlassCapsule(height = 30.dp) {
             Row(
-                Modifier.fillMaxHeight().drawBehind {
+                Modifier.fillMaxHeight()
+                    .tvFocusHighlight(RoundedCornerShape(999.dp), scaleAmount = 1f)
+                    .drawBehind {
                     if (countdown) drawRect(part.tint.copy(alpha = .36f), size = size.copy(width = size.width * progress.floatValue))
                 }.clickable {
                     if (back != null) session.seekTo(back) else session.handleSegment(part, next)
@@ -96,7 +100,7 @@ internal fun rememberSegmentAction(
             }
             if (back == null) {
                 Box(Modifier.width(1.dp).height(14.dp).background(Color.White.copy(alpha = .24f)))
-                Box(Modifier.size(32.dp, 30.dp).clickable { session.dismissSegment(part) },
+                Box(Modifier.size(32.dp, 30.dp).tvFocusHighlight(RoundedCornerShape(999.dp), scaleAmount = 1f).clickable { session.dismissSegment(part) },
                     contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.Close, "取消跳过" + part.label, Modifier.size(15.dp), tint = Color.White)
                 }

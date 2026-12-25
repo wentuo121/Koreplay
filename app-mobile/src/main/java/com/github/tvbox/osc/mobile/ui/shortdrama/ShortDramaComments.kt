@@ -1,6 +1,10 @@
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
 import android.widget.Toast
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -103,7 +107,8 @@ private fun DramaCommentsContent(detail: DramaDetail, episode: DramaEpisode, onD
             } finally { loading = false; loadingMore = false }
         }
     }
-    LaunchedEffect(Unit) { load(true) }
+    val closeFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { load(true); kotlinx.coroutines.delay(200); runCatching { closeFocus.requestFocus() } }
     LaunchedEffect(comments.size, loading, loadingMore, hasMore, error) {
         snapshotFlow { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.distinctUntilChanged().collect { last ->
             if (last >= comments.size - 3 && error.isEmpty()) load(false)
@@ -123,10 +128,10 @@ private fun DramaCommentsContent(detail: DramaDetail, episode: DramaEpisode, onD
             Box(Modifier.fillMaxWidth().height(50.dp), contentAlignment = Alignment.Center) {
                 Text(if (total > 0) "${dramaDetailCount(total)} 条评论" else "评论", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Row(Modifier.align(Alignment.CenterEnd).padding(end = 4.dp)) {
-                    IconButton(onClick = { ShortDramaRepository.invalidateComments(sourceKey, id); load(true) }, enabled = !loading && !loadingMore) {
+                    IconButton(onClick = { ShortDramaRepository.invalidateComments(sourceKey, id); load(true) }, enabled = !loading && !loadingMore, modifier = Modifier.tvHasFocusRing(CircleShape)) {
                         Icon(Icons.Rounded.Refresh, "刷新评论", Modifier.size(20.dp), tint = secondary)
                     }
-                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "关闭评论", Modifier.size(22.dp), tint = foreground) }
+                    IconButton(onClick = onDismiss, modifier = Modifier.focusRequester(closeFocus).tvHasFocusRing(CircleShape)) { Icon(Icons.Rounded.Close, "关闭评论", Modifier.size(22.dp), tint = foreground) }
                 }
             }
             HorizontalDivider(thickness = .5.dp, color = divider)
@@ -171,7 +176,7 @@ private fun DramaCommentsContent(detail: DramaDetail, episode: DramaEpisode, onD
     image?.let { url -> Dialog(onDismissRequest = { image = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AsyncImage(rememberPicModel(url), "评论图片", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            IconButton(onClick = { image = null }, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding()) { Icon(Icons.Rounded.Close, "关闭图片", tint = Color.White) }
+            IconButton(onClick = { image = null }, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().tvHasFocusRing(CircleShape)) { Icon(Icons.Rounded.Close, "关闭图片", tint = Color.White) }
         }
     } }
 }
@@ -200,16 +205,16 @@ private fun DramaCommentRow(comment: JSONObject, secondary: Color, divider: Colo
                 when (val value = array.opt(i)) { is String -> value.takeIf { it.isNotEmpty() }; is JSONObject -> value.text("url").takeIf { it.isNotEmpty() }; else -> null }
             } }.orEmpty()
             if (images.isNotEmpty()) LazyRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                itemsIndexed(images) { _, url -> AsyncImage(rememberPicModel(url), "评论图片", modifier = Modifier.size(88.dp).clip(RoundedCornerShape(6.dp)).clickable { onImage(url) }, contentScale = ContentScale.Crop) }
+                itemsIndexed(images) { _, url -> AsyncImage(rememberPicModel(url), "评论图片", modifier = Modifier.size(88.dp).clip(RoundedCornerShape(6.dp)).tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { onImage(url) }, contentScale = ContentScale.Crop) }
             }
             Spacer(Modifier.height(if (depth == 0) 6.dp else 4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(commentDate(comment.text("timeText")), fontSize = if (depth == 0) 12.sp else 11.5.sp, color = secondary)
-                if (depth == 0) Text("回复", Modifier.padding(start = 16.dp).clickable(onClick = onReply), fontSize = 12.sp, color = secondary, fontWeight = FontWeight.Medium)
+                if (depth == 0) Text("回复", Modifier.padding(start = 16.dp).tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onReply), fontSize = 12.sp, color = secondary, fontWeight = FontWeight.Medium)
             }
             if (replies.isNotEmpty() && depth < 5) {
                 Spacer(Modifier.height(10.dp))
-                Row(Modifier.clickable { expanded = !expanded }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { expanded = !expanded }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(18.dp).height(1.dp).background(divider))
                     Spacer(Modifier.width(8.dp))
                     Text(if (expanded) "收起" else "展开${maxOf(comment.optInt("replyCount"), replies.size)}条回复", fontSize = 12.5.sp, color = secondary)

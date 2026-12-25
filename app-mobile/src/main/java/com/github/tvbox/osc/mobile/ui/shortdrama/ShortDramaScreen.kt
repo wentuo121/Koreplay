@@ -1,6 +1,8 @@
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
 import android.widget.Toast
+import androidx.compose.foundation.focusGroup
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,7 +15,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -29,8 +30,17 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -66,10 +76,10 @@ private data class DramaPlayerRoute(val detail: DramaDetail, val episode: Int, v
 
 /** The short-drama tab is an independent shell with its own five-item bottom bar. */
 @Composable
-fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit) {
+fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit, onGoHome: () -> Unit = onExit) {
     if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("media3")) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("短剧播放需要 Exo 插件，请到设置的插件管理中自行安装。", Modifier.padding(24.dp))
+            Text("短剧播放需要 Exo 内核，当前不可用。", Modifier.padding(24.dp))
         }
         return
     }
@@ -102,6 +112,12 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
     val bottomInset = if (landscape) navInset + 8.dp else bottomPadding + 52.dp
     val overlay = searchOpen || folders.isNotEmpty() || player != null || details != null || comments != null ||
         linkTarget != null || opening != null
+    // TV 左侧栏落点：返回先回侧栏当前项（白胶囊），再返回才退出短剧；剧场/历史进页也落这里
+    val railFocus = remember { FocusRequester() }
+    var railFocused by remember { mutableStateOf(false) }
+    // 推荐流右侧面板首落点：左栏右键直达选集第 1 集（几何搜索先落无框播放根，
+    // 再按右变快进，选集/看全集够不着——Koh 真机）。剧场/历史页右键落空回几何移动。
+    val feedPanelFocus = remember { FocusRequester() }
     val immersive = state.tab == 0 || player != null
     val feedActive = active && resumed && state.tab == 0 && !overlay && !sourcesOpen
 
@@ -121,6 +137,46 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
         details = null
         comments = null
         player = DramaPlayerRoute(detail, episode, source)
+    }
+
+    // 剧场横幅「选集」：拉详情进详情页选集，不直接起播
+    fun openDetails(item: DramaItem) {
+        if (opening != null) return
+        val request = ++openingGeneration
+        opening = item
+        openJob = scope.launch {
+            try {
+                val detail = ShortDramaRepository.detail(item)
+                if (request == openingGeneration) details = detail
+            } catch (error: Throwable) {
+                if (error is CancellationException) throw error
+                if (request == openingGeneration) Toast.makeText(context, "加载失败：${error.message.orEmpty()}", Toast.LENGTH_SHORT).show()
+            } finally {
+                if (request == openingGeneration) opening = null
+            }
+        }
+    }
+
+    // 剧场横幅「收藏」：已收藏直接取消，未收藏拉详情后收藏
+    fun toggleFavorite(item: DramaItem, onResult: (Boolean) -> Unit) {
+        if (ShortDramaRepository.isFavorite(item.sourceKey, item.id)) {
+            ShortDramaRepository.removeFavorite(item.sourceKey, item.id)
+            Toast.makeText(context, "已取消收藏", Toast.LENGTH_SHORT).show()
+            onResult(false)
+            return
+        }
+        scope.launch {
+            try {
+                val detail = ShortDramaRepository.detail(item)
+                val enabled = ShortDramaRepository.toggleFavorite(detail)
+                Toast.makeText(context, if (enabled) "已收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
+                onResult(enabled)
+            } catch (error: Throwable) {
+                if (error is CancellationException) throw error
+                Toast.makeText(context, "收藏失败：${error.message.orEmpty()}", Toast.LENGTH_SHORT).show()
+                onResult(false)
+            }
+        }
     }
 
     fun openItem(item: DramaItem, resume: Boolean = false) {
@@ -164,7 +220,19 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
 
     BackHandler(enabled = active && !overlay) {
         if (state.tab == 1 && vm.backFolder()) return@BackHandler
+        // 横屏先把焦点还给左侧栏当前项，再按返回才退出（原直接退出、侧栏永远够不着）
+        if (landscape && !railFocused) {
+            if (runCatching { railFocus.requestFocus() }.getOrDefault(false)) return@BackHandler
+        }
         onExit()
+    }
+    // 进短剧一律落左侧栏当前项（推荐页即「推荐」导航，Koh 定版）：旧版推荐有内容时
+    // 由播放根落焦，表现为整屏大白框且焦点不在导航。右键再进播放内容操作。
+    // 只在进页/切 tab 时落一次，用户已在内容区时 tab 不变、不抢焦。
+    LaunchedEffect(active, state.tab) {
+        if (!active || !landscape || overlay) return@LaunchedEffect
+        delay(80)
+        if (!railFocused) runCatching { railFocus.requestFocus() }
     }
 
     CompositionLocalProvider(
@@ -172,32 +240,53 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
         com.github.tvbox.osc.mobile.ui.adaptive.LocalNavRailInset provides railInset,
     ) {
     Box(Modifier.fillMaxSize().background(if (state.tab == 0) Color.Black else palette.background)) {
-        KeepAliveDramaTab(visible = state.tab == 0) {
+        // 子页懒组合：原进短剧页一次组合推荐 feed（pager+播放器）+剧场网格+历史三页，
+        // 首帧重活翻三倍。访问过才组合、之后保活，切换仍零重建。
+        var visitedDramaTabs by remember { mutableStateOf(setOf(state.tab)) }
+        LaunchedEffect(state.tab) {
+            if (state.tab !in visitedDramaTabs) visitedDramaTabs = visitedDramaTabs + state.tab
+        }
+        // 覆盖层（搜索/文件夹/播放器/详情/评论/链接）打开时下层标签页+侧栏阻断焦点进入，
+        // 方向键不许逃到被盖住的剧场卡/侧栏上
+        Box(
+            Modifier.fillMaxSize().focusGroup()
+                .focusProperties { if (overlay || sourcesOpen) onEnter = { FocusRequester.Cancel } },
+        ) {
+        if (0 in visitedDramaTabs || state.tab == 0) KeepAliveDramaTab(visible = state.tab == 0) {
             DramaFeed(
                 state = state, active = feedActive, bottomInset = bottomInset,
                 onIndex = vm::setFeedIndex, onRefresh = vm::refreshFeed,
                 onRetryDetail = vm::retryFeedDetail, onFailure = vm::failFeed, onPlayed = vm::feedPlayed,
                 onOpenPlayer = { detail, episode -> openPlayer(detail, episode) }, onOpenApi = onOpenApi,
+                panelFocus = feedPanelFocus, exitLeftFocus = railFocus,
             )
         }
-        KeepAliveDramaTab(visible = state.tab == 1) {
+        if (1 in visitedDramaTabs || state.tab == 1) KeepAliveDramaTab(visible = state.tab == 1) {
             DramaTheater(
                 state = state, bottomInset = bottomInset, onRetry = vm::loadTheater,
                 onRefresh = { vm.loadCategory() }, onLoadMore = { vm.loadCategory(more = true) },
-                onSelectCategory = vm::selectCategory, onMoveCategory = vm::moveCategory,
+                onSelectCategory = vm::selectCategory,
                 onSelectFilter = vm::selectFilter, onBackFolder = { vm.backFolder() },
                 onItem = { if (it.isFolder) vm.enterFolder(it) else openItem(it) },
                 onSearch = { searchInitial = ""; searchSource = state.sourceKey; searchOpen = true },
                 onOpenApi = onOpenApi,
+                onOpenDetails = { openDetails(it) },
+                onToggleFavorite = { item, onResult -> toggleFavorite(item, onResult) },
             )
         }
-        KeepAliveDramaTab(visible = state.tab == 2) {
+        if (2 in visitedDramaTabs || state.tab == 2) KeepAliveDramaTab(visible = state.tab == 2) {
             DramaHistory(bottomInset, onItem = { item, resume -> openItem(item, resume) })
         }
         if (landscape) DramaSideRail(state.tab, sourceName = state.sourceName, onSelect = vm::selectTab,
-            onSources = { sourcesOpen = true }, onExit = onExit, modifier = Modifier.align(Alignment.CenterStart))
+            onSources = { sourcesOpen = true }, onExit = onGoHome, modifier = Modifier.align(Alignment.CenterStart),
+            selectedFocus = railFocus, onRailFocusChanged = { railFocused = it },
+            onMoveRight = {
+                state.tab == 0 &&
+                    runCatching { feedPanelFocus.requestFocus() }.getOrDefault(false)
+            })
         else DramaBottomBar(state.tab, bottomPadding, sourceName = state.sourceName, onSelect = vm::selectTab,
-            onSources = { sourcesOpen = true }, onExit = onExit, modifier = Modifier.align(Alignment.BottomCenter))
+            onSources = { sourcesOpen = true }, onExit = onGoHome, modifier = Modifier.align(Alignment.BottomCenter))
+        }
 
         // 以下是整页覆盖层（搜索/文件夹/播放器/详情），盖住侧栏，不需要让位
         CompositionLocalProvider(com.github.tvbox.osc.mobile.ui.adaptive.LocalNavRailInset provides 0.dp) {
@@ -257,10 +346,16 @@ fun ShortDramaScreen(active: Boolean, onExit: () -> Unit, onOpenApi: () -> Unit)
 /** Keep the video session and scroll states alive without placing hidden tabs in the hit-test tree. */
 @Composable
 private fun KeepAliveDramaTab(visible: Boolean, content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize().layout { measurable, constraints ->
-        val child = measurable.measure(constraints)
-        layout(child.width, child.height) { if (visible) child.place(0, 0) }
-    }) { content() }
+    // 隐藏页整体退出焦点搜索：原只不放置、焦点节点还在树里，方向键几何搜索落进看不见的页，
+    // 表现为短剧焦点全部失效（与 KeepAlivePage 同规则）
+    Box(
+        Modifier.fillMaxSize()
+            .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false }.clearAndSetSemantics { })
+            .layout { measurable, constraints ->
+                val child = measurable.measure(constraints)
+                layout(child.width, child.height) { if (visible) child.place(0, 0) }
+            },
+    ) { content() }
 }
 
 @Composable
@@ -268,6 +363,8 @@ private fun DramaFeed(
     state: DramaHomeState, active: Boolean, bottomInset: Dp,
     onIndex: (Int) -> Unit, onRefresh: () -> Unit, onRetryDetail: (DramaItem) -> Unit,
     onFailure: (DramaItem) -> Unit, onPlayed: () -> Unit, onOpenPlayer: (DramaDetail, Int) -> Unit, onOpenApi: () -> Unit,
+    panelFocus: FocusRequester? = null,
+    exitLeftFocus: FocusRequester? = null,
 ) {
     when {
         state.feedLoading -> DramaLoading("正在加载推荐短剧...", dark = true)
@@ -276,6 +373,7 @@ private fun DramaFeed(
         state.feed.isEmpty() -> DramaEmpty("暂无推荐内容", dark = true, button = "刷新", onClick = onRefresh)
         else -> key(state.feedGeneration) {
             val pager = rememberPagerState(initialPage = state.feedIndex.coerceIn(0, state.feed.lastIndex), pageCount = { state.feed.size })
+            val feedScope = rememberCoroutineScope()
             var lastSettled by remember { mutableIntStateOf(pager.settledPage) }
             var direction by remember { mutableIntStateOf(1) }
             var readyItemKey by remember { mutableStateOf<String?>(null) }
@@ -308,7 +406,12 @@ private fun DramaFeed(
                             active = active && current && !pager.isScrollInProgress, bottomInset = bottomInset, feedMode = true,
                             prepare = active && (current || (index == nextIndex && readyItemKey == currentItemKey)), preloadOnly = !current,
                             onBack = {}, onDetails = { onOpenPlayer(it, 0) }, onComments = { _, _ -> },
-                            onOpenPlayer = onOpenPlayer,
+                            onFeedMove = { delta ->
+                                val target = (pager.settledPage + delta).coerceIn(0, state.feed.lastIndex)
+                                if (target != pager.settledPage) feedScope.launch { pager.animateScrollToPage(target) }
+                            },
+                            onOpenPlayer = onOpenPlayer, feedPanelFocus = if (current) panelFocus else null,
+                            feedExitLeftFocus = if (current) exitLeftFocus else null,
                             onPlaybackError = { if (current) { onIndex(index); onFailure(item) } }, onPlaybackStarted = onPlayed,
                             onReadyForPreload = { ready ->
                                 if (ready) readyItemKey = item.key
@@ -362,6 +465,8 @@ private val DramaRailWidth = 72.dp
 private fun DramaSideRail(
     tab: Int, sourceName: String, onSelect: (Int) -> Unit, onSources: () -> Unit,
     onExit: () -> Unit, modifier: Modifier = Modifier,
+    selectedFocus: FocusRequester? = null, onRailFocusChanged: (Boolean) -> Unit = {},
+    onMoveRight: () -> Boolean = { false },
 ) {
     val immersive = tab == 0
     val palette = dramaPalette()
@@ -374,6 +479,7 @@ private fun DramaSideRail(
         Column(
             Modifier
                 .fillMaxHeight()
+                .onFocusChanged { onRailFocusChanged(it.hasFocus) }
                 .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Start))
                 .statusBarsPadding()
                 .navigationBarsPadding()
@@ -384,7 +490,12 @@ private fun DramaSideRail(
         ) {
             @Composable
             fun railButton(name: String, icon: ImageVector, selectedIcon: ImageVector, selected: Boolean, onClick: () -> Unit) {
-                Column(Modifier.fillMaxWidth().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                Column(Modifier.fillMaxWidth()
+                    .onPreviewKeyEvent { e ->
+                        e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight && onMoveRight()
+                    }
+                    .then(if (selected && selectedFocus != null) Modifier.focusRequester(selectedFocus) else Modifier)
+                    .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick()
                 }.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(if (selected) selectedIcon else icon, name, Modifier.size(23.dp), tint = if (selected) active else inactive)
@@ -395,7 +506,11 @@ private fun DramaSideRail(
             }
             railButton("推荐", Icons.Outlined.PlayCircle, Icons.Rounded.PlayCircle, tab == 0) { onSelect(0) }
             railButton("剧场", Icons.Outlined.VideoLibrary, Icons.Rounded.VideoLibrary, tab == 1) { onSelect(1) }
-            Column(Modifier.fillMaxWidth().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onSources)
+            Column(Modifier.fillMaxWidth()
+                .onPreviewKeyEvent { e ->
+                    e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight && onMoveRight()
+                }
+                .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onSources)
                 .padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.width(42.dp).height(27.dp).clip(RoundedCornerShape(9.dp)).background(Brush.horizontalGradient(DramaGradient)),
                     contentAlignment = Alignment.Center) {
@@ -429,7 +544,7 @@ private fun DramaBottomBar(
         Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
             @Composable
             fun RowScope.tabButton(name: String, icon: ImageVector, selectedIcon: ImageVector, selected: Boolean, onClick: () -> Unit) {
-                Column(Modifier.weight(1f).fillMaxHeight().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                Column(Modifier.weight(1f).fillMaxHeight().tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick()
                 }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Icon(if (selected) selectedIcon else icon, name, Modifier.size(23.dp), tint = if (selected) active else inactive)
@@ -440,7 +555,7 @@ private fun DramaBottomBar(
             }
             tabButton("推荐", Icons.Outlined.PlayCircle, Icons.Rounded.PlayCircle, tab == 0) { onSelect(0) }
             tabButton("剧场", Icons.Outlined.VideoLibrary, Icons.Rounded.VideoLibrary, tab == 1) { onSelect(1) }
-            Column(Modifier.weight(1f).fillMaxHeight().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onSources),
+            Column(Modifier.weight(1f).fillMaxHeight().tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onSources),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Box(Modifier.width(42.dp).height(27.dp).clip(RoundedCornerShape(9.dp)).background(Brush.horizontalGradient(DramaGradient)),
                     contentAlignment = Alignment.Center) {
@@ -486,7 +601,7 @@ private fun DramaSourceSheet(state: DramaHomeState, onDismiss: () -> Unit, onSel
                         Row(Modifier.fillMaxWidth().clip(shape)
                             .background(if (selected) palette.accentSoft else palette.card)
                             .border(1.dp, if (selected) palette.accent.copy(alpha = .45f) else Color.Transparent, shape)
-                            .clickable { onSelect(source.key) }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { onSelect(source.key) }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
                                 .background(if (selected) Brush.linearGradient(DramaGradient) else SolidColor(palette.fill)),
                                 contentAlignment = Alignment.Center) {

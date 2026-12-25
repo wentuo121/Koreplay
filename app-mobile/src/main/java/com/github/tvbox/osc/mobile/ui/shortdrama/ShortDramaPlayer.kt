@@ -1,6 +1,10 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
 import com.github.tvbox.osc.mobile.ui.adaptive.releaseOrientation
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 
 import android.app.Activity
 import android.content.Context
@@ -10,6 +14,8 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -19,6 +25,18 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.TvFocusMemory
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -43,6 +61,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -83,6 +102,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import kotlinx.coroutines.withTimeoutOrNull
 import xyz.doikki.videoplayer.player.VideoView
 import java.util.Locale
@@ -108,6 +128,12 @@ fun ShortDramaPlayer(
     onPlaybackStarted: () -> Unit = {},
     onReadyForPreload: (Boolean) -> Unit = {},
     onOpenLink: (VodLinkSpan) -> Unit = {},
+    /** 推荐流上下换剧（播放页上下换集）；feedMode 时由外层 pager 实现 */
+    onFeedMove: (Int) -> Unit = {},
+    /** 横屏推荐流右侧信息面板首落点（选集第 1 集/看全集）：左栏右键直达，不靠几何搜索 */
+    feedPanelFocus: FocusRequester? = null,
+    /** 面板左键回左栏落点（几何搜索可能落无框播放根，看不见焦点在哪） */
+    feedExitLeftFocus: FocusRequester? = null,
     resolvePlay: suspend (String, String, String) -> DramaPlay = ShortDramaRepository::play,
 ) {
     val context = LocalContext.current
@@ -127,11 +153,53 @@ fun ShortDramaPlayer(
     val pager = rememberPagerState(initialPage = initialEpisode.coerceIn(0, (episodes.size - 1).coerceAtLeast(0))) { episodes.size }
     var currentIndex by remember(detail) { mutableIntStateOf(if (feedMode) 0 else pager.currentPage) }
     var controls by remember(detail) { mutableStateOf(true) }
+    // 每次按键/点按都递增，自动隐藏计时从最后一次操作重新算（原只进页隐藏一次，按键唤出后永不消失）
+    var controlsGeneration by remember(detail) { mutableIntStateOf(0) }
+    fun showControls() { controls = true; controlsGeneration++ }
     var normalSpeed by remember(detail) { mutableFloatStateOf(1f) }
     var boost by remember { mutableStateOf(false) }
     var longPressSpeed by remember { mutableFloatStateOf(Hawk.get<Number>("short_drama_long_press_speed", 2f).toFloat()) }
     var options by remember { mutableStateOf(loadDramaDanmakuOptions()) }
     var panel by remember { mutableStateOf("") }
+    // TV 根焦点：上下换集/剧、确认暂停、菜单选集、左右快进全挂根节点预览键上，根没焦点遥控全失效。
+    // 登记 TvFocusMemory 并记住进来前聚焦的封面卡，返回时焦点直达原封面不闪别处。
+    val rootFocus = remember { FocusRequester() }
+    val rootFocusKey = remember { Any() }
+    var rootFocused by remember { mutableStateOf(false) }
+    var rootHasFocus by remember { mutableStateOf(false) }
+    val rootHasFocusNow by rememberUpdatedState(rootHasFocus)
+    var returnFocusKey by remember { mutableStateOf<Any?>(null) }
+    DisposableEffect(rootFocusKey) {
+        TvFocusMemory.register(rootFocusKey, rootFocus)
+        onDispose { TvFocusMemory.disposed(rootFocusKey) }
+    }
+    // 推荐流面板开过才在关面板时回播放根；首次进来不抢焦（焦点停左侧「推荐」导航，
+    // Koh 定版；旧版进推荐就落播放根、整屏大白框）。非推荐播放页照常进页落根。
+    var panelWasOpen by remember(detail) { mutableStateOf(false) }
+    LaunchedEffect(active, panel) {
+        if (panel.isNotEmpty()) { panelWasOpen = true; return@LaunchedEffect }
+        if (!active) return@LaunchedEffect
+        if (feedMode && !panelWasOpen) return@LaunchedEffect
+        panelWasOpen = false
+        // 逐帧重试落焦
+        repeat(16) {
+            withFrameNanos { }
+            if (rootHasFocusNow) return@LaunchedEffect
+            if (runCatching { rootFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+            delay(50)
+        }
+    }
+    fun exitPlayer() {
+        // 先关播放页、覆盖层撤掉后再把焦点还给进来时那张封面：
+        // 原先关之前请求，下层 focusGroup 的 onEnter Cancel 直接挡掉，返回落焦失效
+        val key = returnFocusKey
+        onBack()
+        if (key != null) {
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                TvFocusMemory.requesters[key]?.let { runCatching { it.requestFocus() } }
+            }, 120)
+        }
+    }
     var infoTab by remember { mutableIntStateOf(0) }
     var refresh by remember { mutableIntStateOf(0) }
     var qualityGeneration by remember(detail) { mutableIntStateOf(0) }
@@ -261,13 +329,20 @@ fun ShortDramaPlayer(
         BackHandler(enabled = active) {
             when {
                 panel.isNotEmpty() -> panel = ""
-                locked -> controls = true
+                locked -> showControls()
                 fullscreen -> fullscreen = false
-                else -> onBack()
+                else -> exitPlayer()
             }
         }
-        LaunchedEffect(detail) { delay(3000); controls = false }
-        LaunchedEffect(fullscreen, controls, panel) { if (fullscreen && controls && panel.isEmpty()) { delay(4000); controls = false } }
+        // 控制条/进度条自动隐藏：最后一次操作后 3.5 秒收起；面板开着、暂停中不收。
+        // 收起前 TV 先把焦点还给播放根，焦点不落在被移除的按钮上。
+        LaunchedEffect(controls, controlsGeneration, panel, active, locked, rootFocused, activeDecoder?.pausedByUser) {
+            if (!controls || panel.isNotEmpty() || !active || locked) return@LaunchedEffect
+            if (activeDecoder?.pausedByUser == true) return@LaunchedEffect
+            delay(3500)
+            if (isTvUi()) runCatching { rootFocus.requestFocus() }
+            controls = false
+        }
     }
     // 手指还在拖的时候继续放当前这一集，翻到新一集再由它接手，声音不中断
     LaunchedEffect(active, lifecycleResumed, prepare, pager.isScrollInProgress, panel, handingOff) {
@@ -400,6 +475,9 @@ fun ShortDramaPlayer(
         if (handingOff != null) return@LaunchedEffect
         if (activeDecoder?.renderReady != true) return@LaunchedEffect
         val next = predictedIndex ?: return@LaunchedEffect
+        // 起播头几秒不抢解码器/带宽预热下一集：第二路 prepare 正是起播掉帧来源之一，等画面稳了再预热
+        delay(2500)
+        if (!activeNow || handingOff != null || activeDecoder?.renderReady != true) return@LaunchedEffect
         val requestSource = sourceIndex
         val requestCurrent = currentIndex
         val requestDecoder = activeDecoder
@@ -431,7 +509,7 @@ fun ShortDramaPlayer(
     }
     LaunchedEffect(currentIndex, sourceIndex, active) {
         if (!active || feedMode) return@LaunchedEffect
-        delay(500)
+        delay(2000)
         episodes.getOrNull(currentIndex)?.let { episode ->
             ShortDramaRepository.commentPreview(detail, episode)?.let {
                 commentAvailable = true
@@ -444,6 +522,7 @@ fun ShortDramaPlayer(
     // 把后面两集的播放地址先要到，切集时只剩本机 prepare
     LaunchedEffect(currentIndex, sourceIndex, active) {
         if (!active || feedMode) return@LaunchedEffect
+        delay(2500)
         val flag = detail.sources.getOrNull(sourceIndex)?.flag.orEmpty()
         val urls = (currentIndex + 1..currentIndex + 2).mapNotNull { episodes.getOrNull(it)?.url?.takeIf(String::isNotBlank) }
         if (urls.isNotEmpty()) ShortDramaRepository.prefetchPlay(sourceKey, flag, urls)
@@ -454,7 +533,7 @@ fun ShortDramaPlayer(
     val connecting = loading || decoder == null || !decoder.renderReady || decoder.state == VideoView.STATE_PREPARING || decoder.state == VideoView.STATE_BUFFERING
     val gestures = Modifier.pointerInput(feedMode, decoder, normalSpeed, longPressSpeed, locked) {
         detectTapGestures(
-            onTap = { if (feedMode) decoder?.toggle() else controls = !controls },
+            onTap = { if (feedMode) decoder?.toggle() else if (controls) controls = false else showControls() },
             onDoubleTap = { if (locked) controls = !controls else if (feedMode) toggleFavorite() else decoder?.toggle() },
             onLongPress = {
                 if (!locked) {
@@ -523,13 +602,70 @@ fun ShortDramaPlayer(
     val waiting = connecting && displayedError == null
     var spinner by remember { mutableStateOf(false) }
     LaunchedEffect(waiting) { spinner = false; if (waiting) { delay(350); spinner = true } }
-    val remarks = stripDramaHtml(detail.item.remarks)
-    val description = stripDramaHtml(detail.item.content)
-    val progress = if ((decoder?.duration ?: 0) > 0) (decoder!!.position.toFloat() / decoder.duration).coerceIn(0f, 1f) else 0f
+    val remarks = remember(detail) { stripDramaHtml(detail.item.remarks) }
+    val description = remember(detail) { stripDramaHtml(detail.item.content) }
+    // 注意：这里绝不能读 decoder.position。进度 100ms 一跳，读在播放页顶层等于整页
+    // （pager+覆盖层+选集面板）每秒重组 10 次，是进度条在屏/菜单选集掉帧的根源。
+    // 进度只在 DramaProgressLine/DramaSeekRow 等小组件内部读。
     // 横屏推荐流：左边是播放舞台（视频按原比例 fit，四周留黑），右边固定一块信息面板
     // （封面、标题、标签、简介、操作、看全集），文字不再压在画面和字幕上
     val feedPanel = feedMode && landscape
+    // 根键：只在根真聚焦时截方向/确认（焦点在右侧按钮/侧边钮上时放行几何移动与点击）；
+    // 菜单/媒体键恒处理。面板开着时放行给面板。
+    val rootKeyModifier = Modifier
+        .focusRequester(rootFocus)
+        .onFocusChanged {
+            rootFocused = it.isFocused
+            rootHasFocus = it.hasFocus
+            if (it.isFocused) {
+                if (returnFocusKey == null && !feedMode) {
+                    returnFocusKey = TvFocusMemory.lastFocused?.takeIf { k -> k != rootFocusKey }
+                }
+                TvFocusMemory.focused(rootFocusKey)
+            }
+        }
+        .onPreviewKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown || panel.isNotEmpty() || locked) false
+            else when (e.key) {
+                Key.Menu -> { panel = "episodes"; showControls(); true }
+                Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> { decoder?.toggle(); showControls(); true }
+                // 焦点在侧边钮/全屏钮上方向导航也算操作：重置自动隐藏计时，不在导航中途收起并把焦点拽回根
+                // 焦点在右侧面板钮/选集格上时方向键放行几何移动（面板内选集、左键回左栏）；
+                // 只有播放根真聚焦时上下才换剧、左右才快进。旧版 feedMode 恒截方向键，
+                // 焦点在左栏按右先落无框播放根、再按右变快进，选集/看全集永远够不着（Koh 真机）
+                Key.DirectionUp, Key.ChannelUp -> if (!rootFocused && (!feedMode || rootHasFocus)) { if (controls) showControls(); false } else {
+                    if (feedMode) onFeedMove(-1)
+                    else if (currentIndex > 0) scope.launch { pager.animateScrollToPage(currentIndex - 1) }
+                    showControls(); true
+                }
+                Key.DirectionDown, Key.ChannelDown -> if (!rootFocused && (!feedMode || rootHasFocus)) { if (controls) showControls(); false } else {
+                    if (feedMode) onFeedMove(1)
+                    else if (currentIndex + 1 < episodes.size) scope.launch { pager.animateScrollToPage(currentIndex + 1) }
+                    showControls(); true
+                }
+                Key.DirectionCenter, Key.Enter, Key.NumPadEnter ->
+                    if (rootFocused) { decoder?.toggle(); showControls(); true } else false
+                Key.DirectionLeft -> if (!rootFocused && (!feedMode || rootHasFocus)) { if (controls) showControls(); false } else {
+                    decoder?.let { it.seek((it.position - 10_000).coerceAtLeast(0)) }; showControls(); true
+                }
+                Key.DirectionRight -> when {
+                    // 横屏推荐流播放根右键进右侧面板选集（再下键到收藏/选集/看全集进全屏播放页）
+                    feedPanel && rootFocused -> {
+                        val landed = feedPanelFocus?.let { runCatching { it.requestFocus() }.getOrDefault(false) } == true
+                        if (!landed) { decoder?.let { it.seek((it.position + 10_000).coerceAtMost(it.duration.coerceAtLeast(0))) }; showControls() }
+                        true
+                    }
+                    !rootFocused && (!feedMode || rootHasFocus) -> { if (controls) showControls(); false }
+                    else -> {
+                        decoder?.let { it.seek((it.position + 10_000).coerceAtMost(it.duration.coerceAtLeast(0))) }; showControls(); true
+                    }
+                }
+                else -> false
+            }
+        }
+        .focusable()
     if (feedPanel) {
+        Box(Modifier.fillMaxSize().then(rootKeyModifier)) {
         DramaFeedLandscape(
             detail = detail,
             decoder = decoder,
@@ -537,7 +673,6 @@ fun ShortDramaPlayer(
             remarks = remarks,
             description = description,
             favorite = favorite,
-            progress = progress,
             bottomInset = bottomInset,
             showPlay = !connecting && decoder?.pausedByUser == true && displayedError == null,
             spinner = spinner,
@@ -550,9 +685,15 @@ fun ShortDramaPlayer(
             onOpenPlayer = { onOpenPlayer(detail, 0) },
             onPlayEpisode = { onOpenPlayer(detail, it) },
             onOpenLink = onOpenLink,
+            panelFirstFocus = feedPanelFocus, exitLeftFocus = feedExitLeftFocus,
         )
+        }
     } else
-    Box(Modifier.fillMaxSize().background(Color.Black).then(gestures)) {
+    Box(
+        Modifier.fillMaxSize().background(Color.Black)
+            .then(rootKeyModifier)
+            .then(gestures),
+    ) {
         if (feedMode) DramaVideoSurface(detail.item.pic, decoder, Modifier.fillMaxSize())
         else if (episodes.isNotEmpty()) VerticalPager(
             state = pager,
@@ -567,7 +708,7 @@ fun ShortDramaPlayer(
         ) { index ->
             DramaVideoSurface(detail.item.pic, decoders[index], Modifier.fillMaxSize())
         }
-        if (!feedMode && decoder != null) ShortDramaDanmaku(
+        if (!feedMode && decoder != null && danmaku.isNotEmpty() && options.enabled) ShortDramaDanmaku(
             items = danmaku, options = options,
             position = { decoder.position }, playing = { decoder.playing && activeNow },
             speed = { decoder.playbackSpeed }, seekGeneration = { decoder.seekGeneration },
@@ -578,16 +719,16 @@ fun ShortDramaPlayer(
                 .clipToBounds(),
         )
         // Top and bottom scrims keep overlay copy readable on bright frames.
-        if (!fullscreen) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.42f)
+        if (!fullscreen && (controls || feedMode)) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.42f)
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .62f)))))
-        if (!feedMode && !fullscreen) AnimatedVisibility(controls, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+        if (!feedMode && !fullscreen) AnimatedVisibility(controls, Modifier.align(Alignment.TopCenter), enter = if (isTvUi()) EnterTransition.None else fadeIn(), exit = if (isTvUi()) ExitTransition.None else fadeOut()) {
             Box(Modifier.fillMaxWidth().height(140.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .55f), Color.Transparent))))
         }
         if (spinner) CircularProgressIndicator(Modifier.align(Alignment.Center).size(30.dp), color = Color.White.copy(.7f),
             strokeWidth = 2.5.dp, trackColor = Color.White.copy(alpha = .12f))
         // 只有用户自己按了暂停才亮大播放键；切集、起播都不该闪出来
         if (decoder?.pausedByUser == true && displayedError == null && (controls || feedMode) && !locked) {
-            Box(Modifier.align(Alignment.Center).size(76.dp).clip(CircleShape).clickable { decoder.toggle() }, contentAlignment = Alignment.Center) {
+            Box(Modifier.align(Alignment.Center).size(76.dp).clip(CircleShape).tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { decoder.toggle() }, contentAlignment = Alignment.Center) {
                 DramaShadowIcon(Icons.Rounded.PlayArrow, "播放", 68.dp, Color.White.copy(alpha = .78f))
             }
         }
@@ -599,21 +740,21 @@ fun ShortDramaPlayer(
                 DramaPillButton("重新加载", ::retryPlayback, icon = Icons.Rounded.Refresh)
             }
         }
-        if (!feedMode && !fullscreen) AnimatedVisibility(controls, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+        if (!feedMode && !fullscreen) AnimatedVisibility(controls, Modifier.align(Alignment.TopCenter), enter = if (isTvUi()) EnterTransition.None else fadeIn(), exit = if (isTvUi()) ExitTransition.None else fadeOut()) {
             Row(Modifier.fillMaxWidth().statusBarsPadding().height(52.dp).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { DramaShadowIcon(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", 20.dp, Color.White) }
+                IconButton(onClick = { exitPlayer() }, modifier = Modifier.tvHasFocusRing(CircleShape)) { DramaShadowIcon(Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", 20.dp, Color.White) }
                 Column(Modifier.weight(1f)) {
                     Text(detail.item.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, style = DramaVideoText)
                     Text("第${currentIndex + 1}集 / 共${episodes.size}集", color = Color.White.copy(.72f), fontSize = 11.5.sp, style = DramaVideoText)
                 }
-                Row(Modifier.height(30.dp).clip(CircleShape).background(Color.White.copy(alpha = .14f)).clickable(onClick = ::cycleSpeed)
+                Row(Modifier.height(30.dp).clip(CircleShape).background(Color.White.copy(alpha = .14f)).tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = ::cycleSpeed)
                     .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Speed, null, Modifier.size(15.dp), tint = Color.White)
                     Spacer(Modifier.width(4.dp))
                     Text(if (normalSpeed == 1f) "倍速" else dramaSpeedLabel(normalSpeed), color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                 }
-                IconButton(onClick = { panel = "settings" }) { DramaShadowIcon(Icons.Rounded.MoreHoriz, "播放设置", 24.dp, Color.White) }
+                IconButton(onClick = { panel = "settings" }, modifier = Modifier.tvHasFocusRing(CircleShape)) { DramaShadowIcon(Icons.Rounded.MoreHoriz, "播放设置", 24.dp, Color.White) }
             }
         }
         if (!fullscreen) AnimatedVisibility(controls || feedMode, Modifier.align(Alignment.BottomEnd)
@@ -622,7 +763,7 @@ fun ShortDramaPlayer(
                 landscape -> bottomInset + if (feedMode) 72.dp else 96.dp
                 feedMode -> bottomInset + 112.dp
                 else -> bottomInset + 176.dp
-            }), enter = fadeIn(), exit = fadeOut()) {
+            }), enter = if (isTvUi()) EnterTransition.None else fadeIn(), exit = if (isTvUi()) ExitTransition.None else fadeOut()) {
             Column(
                 Modifier.then(if (landscape) Modifier.statusBarsPadding().verticalScroll(rememberScrollState()) else Modifier),
                 verticalArrangement = Arrangement.spacedBy(if (landscape) 10.dp else 18.dp),
@@ -641,7 +782,7 @@ fun ShortDramaPlayer(
         if (feedMode) {
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 16.dp, end = 80.dp, bottom = bottomInset + 62.dp)) {
                 Text(detail.item.name, color = Color.White, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2,
-                    overflow = TextOverflow.Ellipsis, style = DramaVideoText, modifier = Modifier.clickable { onOpenPlayer(detail, 0) })
+                    overflow = TextOverflow.Ellipsis, style = DramaVideoText, modifier = Modifier.tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { onOpenPlayer(detail, 0) })
                 Spacer(Modifier.height(5.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (detail.item.yearTag.isNotEmpty()) { DramaHotTag(detail.item.yearTag); Spacer(Modifier.width(6.dp)) }
@@ -657,7 +798,7 @@ fun ShortDramaPlayer(
             }
             Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .padding(start = 12.dp, end = 12.dp, bottom = bottomInset + 12.dp).height(40.dp)
-                .clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = .14f)).clickable { onOpenPlayer(detail, 0) }.padding(horizontal = 12.dp),
+                .clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = .14f)).tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { onOpenPlayer(detail, 0) }.padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.VideoLibrary, null, Modifier.size(17.dp), tint = Color.White)
                 Spacer(Modifier.width(8.dp))
@@ -666,18 +807,16 @@ fun ShortDramaPlayer(
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp), tint = Color.White.copy(.72f))
             }
-            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset).fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = .16f))) {
-                Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(Color.White.copy(alpha = .9f)))
-            }
+            DramaProgressLine(decoder, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset).fillMaxWidth().height(2.dp))
         } else if (fullscreen) {
             DramaFullscreenControls(
                 visible = controls, locked = locked, title = detail.item.name,
                 episodeLabel = episodes.getOrNull(currentIndex)?.name.orEmpty().ifBlank { "第${currentIndex + 1}集" },
-                decoder = decoder, progress = progress, favorite = favorite, danmakuOn = options.enabled,
+                decoder = decoder, favorite = favorite, danmakuOn = options.enabled,
                 commentTotal = commentTotal.takeIf { commentAvailable }, speed = normalSpeed,
                 qualityName = qualityName.ifBlank { dramaResolutionLabel(decoder?.videoWidth ?: 0, decoder?.videoHeight ?: 0) },
                 hasNext = currentIndex + 1 < episodes.size,
-                onBack = { fullscreen = false }, onLock = { locked = !locked; controls = true }, onNext = ::nextEpisode,
+                onBack = { fullscreen = false }, onLock = { locked = !locked; showControls() }, onNext = ::nextEpisode,
                 onFavorite = ::toggleFavorite, onComments = { episodes.getOrNull(currentIndex)?.let { onComments(detail, it) } },
                 onDanmaku = ::toggleDanmaku, onSpeed = { panel = "speed" }, onQuality = {
                     if (qualities.size > 1) panel = "quality"
@@ -692,32 +831,27 @@ fun ShortDramaPlayer(
                 val config = LocalConfiguration.current
                 val pictureHeight = minOf(config.screenWidthDp.dp * decoder.videoHeight / decoder.videoWidth, config.screenHeightDp.dp)
                 Row(Modifier.align(Alignment.Center).offset(y = minOf(pictureHeight / 2 + 36.dp, config.screenHeightDp.dp / 2 - 120.dp)).height(36.dp).clip(CircleShape)
-                    .background(Color.White.copy(alpha = .14f)).clickable { fullscreen = true; controls = true }.padding(horizontal = 16.dp),
+                    .background(Color.White.copy(alpha = .14f)).tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { fullscreen = true; showControls() }.padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.ScreenRotation, null, Modifier.size(16.dp), tint = Color.White)
                     Spacer(Modifier.width(6.dp))
                     Text("全屏观看", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
                 }
             }
-            AnimatedVisibility(controls, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(controls, Modifier.align(Alignment.BottomCenter), enter = if (isTvUi()) EnterTransition.None else fadeIn(), exit = if (isTvUi()) ExitTransition.None else fadeOut()) {
                 Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 60.dp + bottomInset)) {
                     Column(Modifier.padding(end = 64.dp)) {
                         Text(detail.item.name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, style = DramaVideoText, modifier = Modifier.clickable { panel = "episodes" })
+                            overflow = TextOverflow.Ellipsis, style = DramaVideoText, modifier = Modifier.tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { panel = "episodes" })
                         Spacer(Modifier.height(4.dp))
                         Text(episodes.getOrNull(currentIndex)?.name.orEmpty().ifBlank { "第${currentIndex + 1}集" } + " · 共${episodes.size}集",
                             color = Color.White.copy(.78f), fontSize = 13.sp, style = DramaVideoText)
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(dramaTime(decoder?.position ?: 0), color = Color.White.copy(.85f), fontSize = 11.sp, style = DramaVideoText)
-                        DramaThinSlider(value = progress, onValueChange = { decoder?.seek((it * decoder.duration).toLong()) },
-                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-                        Text(dramaTime(decoder?.duration ?: 0), color = Color.White.copy(.85f), fontSize = 11.sp, style = DramaVideoText)
-                    }
+                    DramaSeekRow(decoder, fontSize = 11.sp, sliderPadding = 8.dp)
                 }
             }
             Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp + bottomInset)
-                .height(42.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(.12f)).clickable { panel = "episodes" }.padding(horizontal = 14.dp),
+                .height(42.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(.12f)).tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { panel = "episodes" }.padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.VideoLibrary, null, Modifier.size(17.dp), tint = Color.White)
                 Spacer(Modifier.width(8.dp))
@@ -735,11 +869,7 @@ fun ShortDramaPlayer(
                     Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
                         .padding(bottom = bottomInset)
                 }
-                PlayerMiniProgress(
-                    progress = progress,
-                    fullscreen = fullscreen,
-                    modifier = Modifier.align(Alignment.BottomCenter).then(inlinePadding),
-                )
+                DramaMiniProgress(decoder, fullscreen, Modifier.align(Alignment.BottomCenter).then(inlinePadding))
             }
         }
         if (boost) Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = if (fullscreen) 24.dp else 64.dp).clip(CircleShape)
@@ -764,6 +894,18 @@ fun ShortDramaPlayer(
                         Text(dramaEpisodeSummary(remarks, episodes.size), color = video.secondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+                if (!feedMode) LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                ) {
+                    item { DramaPanelAction(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favorite) "已收藏" else "收藏", if (favorite) DramaFavorite else Color.White, Modifier) { toggleFavorite() } }
+                    if (commentAvailable) item { DramaPanelAction(Icons.Rounded.Sms, "评论", Color.White, Modifier) { panel = ""; episodes.getOrNull(currentIndex)?.let { onComments(detail, it) } } }
+                    if (detail.info != null && detail.info.length() > 0) item { DramaPanelAction(Icons.Rounded.Info, "详情", Color.White, Modifier) { panel = ""; onDetails(detail) } }
+                    if (qualities.size > 1) item { DramaPanelAction(Icons.Rounded.HighQuality, qualityName.ifBlank { "画质" }, Color.White, Modifier) { panel = "quality" } }
+                    if (detail.sources.size > 1) item { DramaPanelAction(Icons.Rounded.Layers, "线路", Color.White, Modifier) { panel = "sources" } }
+                    item { DramaPanelAction(Icons.Rounded.Speed, "倍速", Color.White, Modifier) { panel = "speed" } }
+                    item { DramaPanelAction(Icons.Rounded.MoreHoriz, "设置", Color.White, Modifier) { panel = "settings" } }
+                }
                 if (!feedMode) Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     listOf("选集", "简介").forEachIndexed { index, label ->
                         DramaTab(label, infoTab == index, video, onClick = { infoTab = index })
@@ -771,7 +913,7 @@ fun ShortDramaPlayer(
                 }
                 HorizontalDivider(color = video.divider, thickness = .5.dp)
                 if (infoTab == 0 || feedMode) DramaEpisodeGrid(episodes, if (feedMode) -1 else currentIndex, ::selectEpisode)
-                else Column(Modifier.padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
+                else Column(Modifier.padding(horizontal = 20.dp).focusProperties { canFocus = false }.verticalScroll(rememberScrollState())) {
                     Spacer(Modifier.height(8.dp))
                     // 标签和正文共用完整样式，避免分别继承弹层样式与默认样式后首行视觉错位。
                     val infoTextStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 21.sp)
@@ -797,16 +939,18 @@ fun ShortDramaPlayer(
             }
             "sources" -> DramaPanelList("播放线路", detail.sources.mapIndexed { index, source -> source.name to (index == sourceIndex) }) { changeSource(it) }
             "quality" -> DramaPanelList("清晰度", qualities.map { it.name to (it.name == qualityName) }) { selectQuality(qualities[it]) }
-            "settings" -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+            "settings" -> Column(Modifier.fillMaxWidth().focusProperties { canFocus = false }.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+                val settingsFirstFocus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { delay(150); runCatching { settingsFirstFocus.requestFocus() } }
                 Text("播放设置", fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp))
                 DramaSettingTitle("长按倍速", "长按画面时临时使用")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(1.5f, 2f, 2.5f, 3f, 4f, 5f).forEach { value ->
+                    listOf(1.5f, 2f, 2.5f, 3f, 4f, 5f).forEachIndexed { speedIndex, value ->
                         val selected = value == longPressSpeed
-                        Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(10.dp))
+                        Box(Modifier.weight(1f).height(36.dp).then(if (speedIndex == 0) Modifier.focusRequester(settingsFirstFocus) else Modifier).clip(RoundedCornerShape(10.dp))
                             .background(if (selected) video.accentSoft else video.fill)
                             .border(1.dp, if (selected) video.accent else Color.Transparent, RoundedCornerShape(10.dp))
-                            .clickable { longPressSpeed = value; Hawk.put("short_drama_long_press_speed", value) }, contentAlignment = Alignment.Center) {
+                            .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { longPressSpeed = value; Hawk.put("short_drama_long_press_speed", value) }, contentAlignment = Alignment.Center) {
                             Text(dramaSpeedLabel(value), color = if (selected) video.accent else Color.White, fontSize = 13.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
                         }
@@ -818,6 +962,7 @@ fun ShortDramaPlayer(
                         Text("仅在源提供弹幕时显示", color = video.tertiary, fontSize = 12.sp)
                     }
                     Switch(checked = options.enabled, onCheckedChange = { options = options.copy(enabled = it); saveDramaDanmakuOptions(options) },
+                        modifier = Modifier.tvHasFocusRing(CircleShape),
                         colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = video.accent, checkedBorderColor = Color.Transparent,
                             uncheckedThumbColor = Color.White.copy(.8f), uncheckedTrackColor = video.fill, uncheckedBorderColor = Color.Transparent))
                 }
@@ -851,44 +996,41 @@ fun ShortDramaPlayer(
  */
 @Composable
 private fun BoxScope.DramaFullscreenControls(
-    visible: Boolean, locked: Boolean, title: String, episodeLabel: String, decoder: DramaDecoder?, progress: Float,
+    visible: Boolean, locked: Boolean, title: String, episodeLabel: String, decoder: DramaDecoder?,
     favorite: Boolean, danmakuOn: Boolean, commentTotal: Int?, speed: Float, qualityName: String, hasNext: Boolean,
     onBack: () -> Unit, onLock: () -> Unit, onNext: () -> Unit, onFavorite: () -> Unit, onComments: () -> Unit,
     onDanmaku: () -> Unit, onSpeed: () -> Unit, onQuality: () -> Unit, onEpisodes: () -> Unit, onSettings: () -> Unit,
     onExitFullscreen: () -> Unit,
 ) {
     val safe = Modifier.windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars))
-    AnimatedVisibility(visible && !locked, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+    AnimatedVisibility(visible && !locked, Modifier.align(Alignment.TopCenter), enter = if (isTvUi()) EnterTransition.None else fadeIn(), exit = if (isTvUi()) ExitTransition.None else fadeOut()) {
         Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .6f), Color.Transparent)))
             .then(safe).padding(start = 8.dp, end = 16.dp, top = 10.dp, bottom = 28.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { DramaShadowIcon(Icons.AutoMirrored.Rounded.ArrowBackIos, "退出全屏", 20.dp, Color.White) }
+            IconButton(onClick = onBack, modifier = Modifier.tvHasFocusRing(CircleShape)) { DramaShadowIcon(Icons.AutoMirrored.Rounded.ArrowBackIos, "退出全屏", 20.dp, Color.White) }
             Text("$title  $episodeLabel", Modifier.weight(1f), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = DramaVideoText)
-            IconButton(onClick = onSettings) { DramaShadowIcon(Icons.Rounded.MoreHoriz, "播放设置", 24.dp, Color.White) }
+            IconButton(onClick = onSettings, modifier = Modifier.tvHasFocusRing(CircleShape)) { DramaShadowIcon(Icons.Rounded.MoreHoriz, "播放设置", 24.dp, Color.White) }
         }
     }
-    AnimatedVisibility(visible, Modifier.align(Alignment.CenterEnd).then(safe).padding(end = 20.dp), enter = fadeIn(), exit = fadeOut()) {
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = .32f)).clickable(onClick = onLock),
+    AnimatedVisibility(visible, Modifier.align(Alignment.CenterEnd).then(safe).padding(end = 20.dp), enter = if (isTvUi()) EnterTransition.None else fadeIn(), exit = if (isTvUi()) ExitTransition.None else fadeOut()) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = .32f)).tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onLock),
             contentAlignment = Alignment.Center) {
             Icon(if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, if (locked) "解锁屏幕" else "锁定屏幕", Modifier.size(22.dp), tint = Color.White)
         }
     }
-    AnimatedVisibility(visible && !locked, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
+    AnimatedVisibility(visible && !locked, Modifier.align(Alignment.BottomCenter), enter = if (isTvUi()) EnterTransition.None else fadeIn(), exit = if (isTvUi()) ExitTransition.None else fadeOut()) {
         Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .7f))))
             .then(safe).padding(start = 16.dp, end = 16.dp, top = 36.dp, bottom = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { decoder?.toggle() }, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = { decoder?.toggle() }, modifier = Modifier.size(40.dp).tvHasFocusRing(CircleShape)) {
                     DramaShadowIcon(if (decoder?.playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         if (decoder?.playing == true) "暂停" else "播放", 28.dp, Color.White)
                 }
-                if (hasNext) IconButton(onClick = onNext, modifier = Modifier.size(40.dp)) {
+                if (hasNext) IconButton(onClick = onNext, modifier = Modifier.size(40.dp).tvHasFocusRing(CircleShape)) {
                     DramaShadowIcon(Icons.Rounded.SkipNext, "下一集", 28.dp, Color.White)
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(dramaTime(decoder?.position ?: 0), color = Color.White.copy(.9f), fontSize = 12.sp, style = DramaVideoText)
-                DramaThinSlider(value = progress, onValueChange = { decoder?.seek((it * decoder.duration).toLong()) },
-                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
-                Text(dramaTime(decoder?.duration ?: 0), color = Color.White.copy(.9f), fontSize = 12.sp, style = DramaVideoText)
+                DramaSeekRow(decoder, fontSize = 12.sp, sliderPadding = 10.dp, modifier = Modifier.weight(1f))
             }
             Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
                 DramaFullscreenAction(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favorite) "已收藏" else "收藏",
@@ -900,7 +1042,7 @@ private fun BoxScope.DramaFullscreenControls(
                 DramaFullscreenText(if (speed == 1f) "倍速" else dramaSpeedLabel(speed), onSpeed)
                 DramaFullscreenText(qualityName.ifBlank { "清晰度" }, onQuality)
                 DramaFullscreenText("选集", onEpisodes)
-                IconButton(onClick = onExitFullscreen) { DramaShadowIcon(Icons.Rounded.FullscreenExit, "退出全屏", 26.dp, Color.White) }
+                IconButton(onClick = onExitFullscreen, modifier = Modifier.tvHasFocusRing(CircleShape)) { DramaShadowIcon(Icons.Rounded.FullscreenExit, "退出全屏", 26.dp, Color.White) }
             }
         }
     }
@@ -908,7 +1050,7 @@ private fun BoxScope.DramaFullscreenControls(
 
 @Composable
 private fun DramaFullscreenAction(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
-    Row(Modifier.fillMaxHeight().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp),
+    Row(Modifier.fillMaxHeight().clip(RoundedCornerShape(8.dp)).tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onClick).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         DramaShadowIcon(icon, label, 24.dp, tint)
         Spacer(Modifier.width(4.dp))
@@ -918,7 +1060,7 @@ private fun DramaFullscreenAction(icon: ImageVector, label: String, tint: Color,
 
 @Composable
 private fun DramaFullscreenText(text: String, onClick: () -> Unit) {
-    Box(Modifier.fillMaxHeight().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxHeight().clip(RoundedCornerShape(8.dp)).tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onClick).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
         Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, style = DramaVideoText)
     }
 }
@@ -927,11 +1069,17 @@ private fun DramaFullscreenText(text: String, onClick: () -> Unit) {
 @Composable
 private fun DramaSideDrawer(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val state = remember { MutableTransitionState(false).apply { targetState = true } }
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f))
+    // TV：抽屉直接出现不滑入、全屏半透明遮罩去掉、面板不透明——动画+整屏 alpha 混合压在视频上是菜单卡的主因
+    Box(Modifier.fillMaxSize().background(if (isTvUi()) Color.Transparent else Color.Black.copy(alpha = .3f))
+        .focusProperties { canFocus = false }
         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)) {
         AnimatedVisibility(state, Modifier.align(Alignment.CenterEnd),
-            enter = slideInHorizontally(tween(220)) { it }, exit = slideOutHorizontally(tween(180)) { it }) {
-            Box(Modifier.width(minOf(380.dp, LocalConfiguration.current.screenWidthDp.dp * .6f)).fillMaxHeight().background(DramaVideoSheet.copy(alpha = .97f))
+            enter = if (isTvUi()) EnterTransition.None else slideInHorizontally(tween(220)) { it },
+            exit = if (isTvUi()) ExitTransition.None else slideOutHorizontally(tween(180)) { it }) {
+            Box(Modifier.width(minOf(380.dp, LocalConfiguration.current.screenWidthDp.dp * .6f)).fillMaxHeight().background(DramaVideoSheet)
+                // TV 焦点陷阱：选集首列左键/首行上键不逃回抽屉后面的侧边钮（原无陷阱，焦点落到被遮住的按钮上）
+                .then(if (isTvUi()) Modifier.focusGroup().focusProperties { exit = { FocusRequester.Cancel } } else Modifier)
+                .focusProperties { canFocus = false }
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
                 .padding(top = 12.dp)) {
@@ -987,7 +1135,6 @@ private fun DramaFeedLandscape(
     remarks: String,
     description: String,
     favorite: Boolean,
-    progress: Float,
     bottomInset: Dp,
     showPlay: Boolean,
     spinner: Boolean,
@@ -1000,6 +1147,8 @@ private fun DramaFeedLandscape(
     onOpenPlayer: () -> Unit,
     onPlayEpisode: (Int) -> Unit,
     onOpenLink: (VodLinkSpan) -> Unit,
+    panelFirstFocus: FocusRequester? = null,
+    exitLeftFocus: FocusRequester? = null,
 ) {
     val railInset = com.github.tvbox.osc.mobile.ui.adaptive.LocalNavRailInset.current
     // 整块裁剪：推荐流是竖向翻页，相邻两部的内容不能画出自己的格子
@@ -1007,7 +1156,7 @@ private fun DramaFeedLandscape(
         // ---------- 舞台 ----------
         Box(Modifier.weight(1f).fillMaxHeight().padding(start = railInset).clipToBounds().then(gestures)) {
             // 画面两侧的留白：Android 12+ 用封面模糊垫底，更低版本模糊无效，保持纯黑
-            if (detail.item.pic.isNotBlank() && android.os.Build.VERSION.SDK_INT >= 31) {
+            if (!isTvUi() && detail.item.pic.isNotBlank() && android.os.Build.VERSION.SDK_INT >= 31) { // 流畅版 TV：视频后不垫全屏 blur(48) 封面，纯黑舞台
                 AsyncImage(
                     model = rememberPicModel(detail.item.pic), contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().blur(48.dp).graphicsLayer { alpha = .5f },
@@ -1017,7 +1166,7 @@ private fun DramaFeedLandscape(
             DramaVideoSurface(detail.item.pic, decoder, Modifier.fillMaxSize())
             if (spinner) CircularProgressIndicator(Modifier.align(Alignment.Center).size(30.dp), color = Color.White.copy(.7f),
                 strokeWidth = 2.5.dp, trackColor = Color.White.copy(alpha = .12f))
-            if (showPlay) Box(Modifier.align(Alignment.Center).size(76.dp).clip(CircleShape).clickable(onClick = onToggle), contentAlignment = Alignment.Center) {
+            if (showPlay) Box(Modifier.align(Alignment.Center).size(76.dp).clip(CircleShape).tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onToggle), contentAlignment = Alignment.Center) {
                 DramaShadowIcon(Icons.Rounded.PlayArrow, "播放", 68.dp, Color.White.copy(alpha = .78f))
             }
             error?.let { message ->
@@ -1028,10 +1177,10 @@ private fun DramaFeedLandscape(
                     DramaPillButton("重新加载", onRetry, icon = Icons.Rounded.Refresh)
                 }
             }
+            // 根焦点不画框：旧版整舞台大白框（近全屏）已删，焦点在左侧导航/面板钮上
+            // 各自白框即可；上下换剧/确认暂停作用于根时不靠整屏描边提示
             // 本集进度：贴舞台底边
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = .14f))) {
-                Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(Color.White.copy(alpha = .9f)))
-            }
+            DramaProgressLine(decoder, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp))
         }
         // ---------- 信息面板 ----------
         Column(
@@ -1047,14 +1196,14 @@ private fun DramaFeedLandscape(
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.Top) {
                     Box(Modifier.width(84.dp).aspectRatio(.72f).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(.08f))
-                        .clickable(onClick = onOpenPlayer)) {
+                        .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 1.dp).clickable(onClick = onOpenPlayer)) {
                         if (detail.item.pic.isNotBlank()) AsyncImage(model = rememberPicModel(detail.item.pic), contentDescription = null,
                             contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(detail.item.name, color = Color.White, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold,
-                            maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable(onClick = onOpenPlayer))
+                            maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onOpenPlayer))
                         Spacer(Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (detail.item.yearTag.isNotEmpty()) { DramaHotTag(detail.item.yearTag); Spacer(Modifier.width(6.dp)) }
@@ -1084,7 +1233,7 @@ private fun DramaFeedLandscape(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("选集", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Text("全部 ${list.size} 集", color = Color.White.copy(.55f), fontSize = 12.5.sp,
-                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onEpisodes).padding(horizontal = 6.dp, vertical = 4.dp))
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f, outlineInset = 1.dp).clickable(onClick = onEpisodes).padding(horizontal = 6.dp, vertical = 4.dp))
                         Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = Color.White.copy(.55f))
                     }
                     Spacer(Modifier.height(10.dp))
@@ -1093,8 +1242,12 @@ private fun DramaFeedLandscape(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             chunk.forEachIndexed { col, _ ->
                                 val index = row * 6 + col
-                                Box(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(9.dp)).background(Color.White.copy(.08f))
-                                    .clickable { onPlayEpisode(index) }, contentAlignment = Alignment.Center) {
+                                Box(Modifier.weight(1f).height(38.dp)
+                                    .then(if (index == 0 && panelFirstFocus != null) Modifier.focusRequester(panelFirstFocus) else Modifier)
+                                    .then(if (col == 0 && exitLeftFocus != null) Modifier.focusProperties { left = exitLeftFocus } else Modifier)
+                                    .clip(RoundedCornerShape(9.dp)).background(Color.White.copy(.08f))
+                                    .tvFocusHighlight(RoundedCornerShape(9.dp), scaleAmount = 1f, outlineInset = 1.dp)
+                                    .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { onPlayEpisode(index) }, contentAlignment = Alignment.Center) {
                                     Text("${index + 1}", color = Color.White.copy(.9f), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
@@ -1106,12 +1259,18 @@ private fun DramaFeedLandscape(
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 DramaPanelAction(if (favorite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favorite) "已收藏" else "收藏",
-                    if (favorite) DramaFavorite else Color.White, Modifier.weight(1f), onFavorite)
+                    if (favorite) DramaFavorite else Color.White,
+                    Modifier.weight(1f).then(if (exitLeftFocus != null) Modifier.focusProperties { left = exitLeftFocus } else Modifier),
+                    onFavorite)
                 if (episodes > 1) DramaPanelAction(Icons.Rounded.VideoLibrary, "选集", Color.White, Modifier.weight(1f), onEpisodes)
             }
             Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp)).background(Brush.horizontalGradient(DramaGradient))
-                .clickable(onClick = onOpenPlayer).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.fillMaxWidth().height(48.dp)
+                .then(if (episodes <= 1 && panelFirstFocus != null) Modifier.focusRequester(panelFirstFocus) else Modifier)
+                .then(if (exitLeftFocus != null) Modifier.focusProperties { left = exitLeftFocus } else Modifier)
+                .clip(RoundedCornerShape(12.dp)).background(Brush.horizontalGradient(DramaGradient))
+                .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 1.dp)
+                .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onOpenPlayer).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center) {
                 Icon(Icons.Rounded.PlayArrow, null, Modifier.size(22.dp), tint = Color.White)
                 Spacer(Modifier.width(6.dp))
@@ -1125,7 +1284,8 @@ private fun DramaFeedLandscape(
 @Composable
 private fun DramaPanelAction(icon: ImageVector, label: String, tint: Color, modifier: Modifier, onClick: () -> Unit) {
     Row(modifier.height(44.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(.08f))
-        .border(.5.dp, Color.White.copy(.1f), RoundedCornerShape(12.dp)).clickable(onClick = onClick),
+        .border(.5.dp, Color.White.copy(.1f), RoundedCornerShape(12.dp))
+        .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 1.dp).clickable(onClick = onClick).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         Icon(icon, null, Modifier.size(19.dp), tint = tint)
         Spacer(Modifier.width(6.dp))
@@ -1137,29 +1297,39 @@ private fun DramaPanelAction(icon: ImageVector, label: String, tint: Color, modi
 @Composable
 private fun DramaEpisodeGrid(episodes: List<DramaEpisode>, current: Int, onSelect: (Int) -> Unit) {
     val video = DramaVideoPalette
-    val grid = rememberLazyGridState()
+    // 直接以当前集为首行组合，不先画顶部再 scrollToItem 跳过去（多一轮整格重组，菜单打开更卡）
+    val grid = rememberLazyGridState(initialFirstVisibleItemIndex = current.coerceAtLeast(0))
+    // 面板打开焦点直达当前集（白框），方向键选集、确认播放；原无人落焦，焦点留在播放根后面板里动不了
+    val currentFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        repeat(8) {
+            withFrameNanos { }
+            if (runCatching { currentFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+            delay(50)
+        }
+    }
     val scope = rememberCoroutineScope()
     val rangeSize = 30
     val ranges = (episodes.size + rangeSize - 1) / rangeSize
-    LaunchedEffect(Unit) { if (current > 0) grid.scrollToItem(current) }
     val visibleRange by remember { derivedStateOf { grid.firstVisibleItemIndex / rangeSize } }
     Column {
         if (ranges > 1) LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(ranges) { range ->
+            items(ranges, key = { it }) { range ->
                 val selected = range == visibleRange
                 val label = "${range * rangeSize + 1}-${minOf((range + 1) * rangeSize, episodes.size)}"
                 Text(label, Modifier.clip(CircleShape).background(if (selected) Color.White.copy(.16f) else Color.Transparent)
-                    .clickable { scope.launch { grid.animateScrollToItem(range * rangeSize) } }.padding(horizontal = 12.dp, vertical = 5.dp),
+                    .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { scope.launch { grid.animateScrollToItem(range * rangeSize) } }.padding(horizontal = 12.dp, vertical = 5.dp),
                     color = if (selected) Color.White else video.secondary, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
         LazyVerticalGrid(state = grid, columns = GridCells.Adaptive(52.dp), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (ranges > 1) 2.dp else 14.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            itemsIndexed(episodes) { index, episode ->
+            itemsIndexed(episodes, key = { index, _ -> index }) { index, episode ->
                 val selected = index == current
                 Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(if (selected) video.accentSoft else video.fill)
                     .border(1.dp, if (selected) video.accent else Color.Transparent, RoundedCornerShape(10.dp))
-                    .clickable { onSelect(index) }, contentAlignment = Alignment.Center) {
+                    .then(if (index == current.coerceAtLeast(0)) Modifier.focusRequester(currentFocus) else Modifier)
+                    .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { onSelect(index) }, contentAlignment = Alignment.Center) {
                     Text("${index + 1}", color = if (selected) video.accent else Color.White, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, fontSize = 15.sp)
                     if (selected) Icon(Icons.Rounded.GraphicEq, episode.name, Modifier.align(Alignment.BottomEnd).padding(4.dp).size(11.dp), tint = video.accent)
                 }
@@ -1171,11 +1341,20 @@ private fun DramaEpisodeGrid(episodes: List<DramaEpisode>, current: Int, onSelec
 @Composable
 private fun DramaPanelList(title: String, rows: List<Pair<String, Boolean>>, onSelect: (Int) -> Unit) {
     val video = DramaVideoPalette
+    val selectedFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        repeat(8) {
+            withFrameNanos { }
+            if (runCatching { selectedFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+            delay(50)
+        }
+    }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
         Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
         rows.forEachIndexed { index, (name, selected) ->
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(if (selected) video.accentSoft else video.card)
-                .clickable { onSelect(index) }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                .then(if (selected || (index == 0 && rows.none { it.second })) Modifier.focusRequester(selectedFocus) else Modifier)
+                .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { onSelect(index) }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(name, Modifier.weight(1f), color = if (selected) video.accent else Color.White, fontSize = 15.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (selected) Icon(Icons.Rounded.Check, "当前", Modifier.size(18.dp), tint = video.accent)
@@ -1186,7 +1365,8 @@ private fun DramaPanelList(title: String, rows: List<Pair<String, Boolean>>, onS
 
 @Composable
 private fun DramaSideAction(icon: ImageVector, label: String, color: Color = Color.White, onClick: () -> Unit) {
-    Column(Modifier.widthIn(min = 48.dp, max = 64.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(vertical = 2.dp),
+    Column(Modifier.widthIn(min = 48.dp, max = 64.dp).clip(RoundedCornerShape(10.dp))
+        .tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 1.dp).clickable(onClick = onClick).padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         DramaShadowIcon(icon, label, 31.dp, color)
         Spacer(Modifier.height(3.dp))
@@ -1196,7 +1376,7 @@ private fun DramaSideAction(icon: ImageVector, label: String, color: Color = Col
 
 @Composable
 private fun DramaCoverAction(cover: String, label: String, onClick: () -> Unit) {
-    Column(Modifier.width(56.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.width(56.dp).clip(RoundedCornerShape(10.dp)).tvFocusHighlight(RoundedCornerShape(10.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.width(40.dp).height(54.dp).clip(RoundedCornerShape(7.dp)).border(1.5.dp, Color.White.copy(.9f), RoundedCornerShape(7.dp))
             .background(Color.White.copy(.1f))) {
             if (cover.isNotBlank()) AsyncImage(model = rememberPicModel(cover), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -1246,6 +1426,39 @@ private fun saveDramaDanmakuOptions(options: DramaDanmakuOptions) {
     Hawk.put("shortDramaDanmakuDuration", options.durationSeconds)
     Hawk.put("shortDramaDanmakuArea", options.area)
     Hawk.put("shortDramaDanmakuStroke", options.stroke)
+}
+
+/** 进度线：position 只在 draw 阶段读，只失效绘制不重组/不布局，100ms 跳动不拖整页。 */
+@Composable
+private fun DramaProgressLine(decoder: DramaDecoder?, modifier: Modifier = Modifier) {
+    Box(modifier.drawBehind {
+        val duration = decoder?.duration ?: 0L
+        val fraction = if (duration > 0) (decoder!!.position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+        drawRect(Color.White.copy(alpha = .16f))
+        if (fraction > 0f) drawRect(Color.White.copy(alpha = .9f), size = size.copy(width = size.width * fraction))
+    })
+}
+
+/** 迷你进度条：同上，进度读在本小组件内，不进播放页顶层。 */
+@Composable
+private fun DramaMiniProgress(decoder: DramaDecoder?, fullscreen: Boolean, modifier: Modifier = Modifier) {
+    val duration = decoder?.duration ?: 0L
+    val progress = if (duration > 0) (decoder!!.position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    PlayerMiniProgress(progress = progress, fullscreen = fullscreen, modifier = modifier)
+}
+
+/** 时间+进度滑杆行：整行隔离重组，滑杆只在控制条可见时存在。 */
+@Composable
+private fun DramaSeekRow(decoder: DramaDecoder?, fontSize: androidx.compose.ui.unit.TextUnit, sliderPadding: Dp, modifier: Modifier = Modifier) {
+    val duration = decoder?.duration ?: 0L
+    val position = decoder?.position ?: 0L
+    val progress = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(dramaTime(position), color = Color.White.copy(.88f), fontSize = fontSize, style = DramaVideoText)
+        DramaThinSlider(value = progress, onValueChange = { decoder?.seek((it * decoder.duration).toLong()) },
+            modifier = Modifier.weight(1f).padding(horizontal = sliderPadding))
+        Text(dramaTime(duration), color = Color.White.copy(.88f), fontSize = fontSize, style = DramaVideoText)
+    }
 }
 
 private fun dramaTime(ms: Long) = String.format(Locale.ROOT, "%02d:%02d", ms / 60000, ms / 1000 % 60)

@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
 import androidx.compose.foundation.background
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -66,6 +67,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import org.json.JSONObject
 import java.time.LocalDate
+import com.github.tvbox.osc.mobile.ui.component.tvImageFocusRing
+import androidx.compose.ui.focus.onFocusChanged
 
 private val Style2DialogBg = Color(0xF5182026)
 private val Style2DialogText = Color.White.copy(alpha = 0.95f)
@@ -119,7 +122,7 @@ private fun Style2DialogFrame(
 
 @Composable
 private fun Style2DialogClose(onDismiss: () -> Unit) {
-    Box(Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = .10f)).clickable(onClick = onDismiss),
+    Box(Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = .10f)).tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onDismiss),
         contentAlignment = Alignment.Center) {
         Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = .80f), modifier = Modifier.size(16.dp))
     }
@@ -343,8 +346,11 @@ private fun PersonPanel(
 
 @Composable
 private fun PersonWorkCard(item: TmdbPersonCreditEntry, onClick: () -> Unit) {
-    Column(Modifier.width(82.dp).clickable(onClick = onClick)) {
-        Box(Modifier.size(width = 82.dp, height = 120.dp).clip(RoundedCornerShape(12.dp)).background(Style2DialogTile),
+    var focused by remember { mutableStateOf(false) }
+    Column(Modifier.width(82.dp).onFocusChanged { focused = it.hasFocus }.clickable(onClick = onClick)) {
+        Box(Modifier.size(width = 82.dp, height = 120.dp)
+            .tvImageFocusRing(RoundedCornerShape(12.dp), focused)
+            .clip(RoundedCornerShape(12.dp)).background(Style2DialogTile),
             contentAlignment = Alignment.Center) {
             val url = TmdbApi.getImageUrl(item.posterPath, "w185")
             if (url.isNotEmpty()) AsyncImage(model = rememberPicModel(url), contentDescription = item.displayTitle,

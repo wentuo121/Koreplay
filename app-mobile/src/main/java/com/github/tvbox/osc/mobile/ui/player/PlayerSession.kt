@@ -155,7 +155,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         private set
     var scale by mutableIntStateOf(Hawk.get<Int>(HawkConfig.PLAY_SCALE, 0))
         private set
-    var engine by mutableIntStateOf(Hawk.get<Int>(HawkConfig.PLAY_TYPE, 2))
+    var engine by mutableIntStateOf(2) // TV版无IJK
         private set
     /** 当前地址的解析器名，空 = 直连 */
     var parseFrom by mutableStateOf("")
@@ -182,6 +182,9 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     }
     private var liveRecoveryAttempted = false
     private var pendingLiveRefresh: PlayRequest? = null
+    /** 手动刷新重拉地址期间记住的当前进度；新地址起播时按它续播（同 URL 也生效） */
+    private var pendingRefreshPosition = -1L
+    private var pendingRefreshRequestId = -1
     private var preloadRecoveryAttempted = false
     private var preloadPreparedOnce = false
     private var lastPreloadHitSummary = ""
@@ -293,6 +296,9 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
 
     /** The detail owner can renew the current episode through playerContent. */
     var onRefreshLive: ((PlayRequest) -> Boolean)? = null
+
+    /** 详情页重拉当前集播放地址（手动刷新，非直播）；返回 false 时会话内用原地址按当前进度重播兜底。 */
+    var onRefreshCurrent: ((PlayRequest) -> Boolean)? = null
 
     /** 400ms 播放心跳透出，驱动 DetailViewModel 执行 L1 预加载 / L2 预缓存 / L3 无缝入队。 */
     var onPreloadTick: ((PreloadProgressSnapshot) -> Unit)? = null
@@ -519,7 +525,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     fun play(request: PlayRequest) {
         val capability = if (engine == 1) "ijk" else "media3"
         if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability(capability)) {
-            message = "尚未安装 ${if (engine == 1) "IJK" else "Exo"} 插件，请到设置的插件管理中自行安装。"
+            message = "${if (engine == 1) "IJK" else "Exo"} 内核不可用"
             Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
             return
         }
@@ -578,6 +584,16 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         ) {
             resumePosition = videoView.currentPosition
         }
+        // 手动刷新重拉回来的同集地址：按刷新那一刻的进度续播。
+        // 上面切画质分支要求 URL 变化，直链源重拉同 URL 时靠这里兜底，不从头播；
+        // 刷新期间切了别的集（标题不同）则作废，不把旧进度带到新集。
+        if (!request.isLive && pendingRefreshPosition >= 0L && previous != null &&
+            previous.historyApi == request.historyApi && previous.title == request.title
+        ) {
+            resumePosition = pendingRefreshPosition
+        }
+        pendingRefreshPosition = -1L
+        pendingRefreshRequestId = -1
         PlayerHelper.updateCfg(videoView)
         activeRender = PlaybackPrefs.render
         // 换成 SurfaceView 后左右翻转失效，状态也一起清掉
@@ -616,7 +632,6 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         mediaRequest = request
         history = PlaybackHistory.Session(request)
         videoView.setProgressKey(progressKey(request))
-        android.util.Log.i("Tvbox-runtime", "echo-play-headers: " + request.headers)
         val playHeaders = HashMap(request.headers)
         if (!request.preloadCacheKey.isNullOrBlank() && engine != 1 && media3Available) {
             playHeaders[NextEpisodePrecacheBridge.HEADER_CACHE_KEY] = request.preloadCacheKey
@@ -948,6 +963,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
      * 所以记下进度，换完回到原位置。
      */
     fun updateEngine(type: Int) {
+        if (type == 1) return // TV版已删IJK
         if (type == engine) return
         engine = type
         Hawk.put(HawkConfig.PLAY_TYPE, type)
@@ -1079,18 +1095,6 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
     /** 请求头，播放地址页展示用 */
     fun requestHeaders(): List<Pair<String, String>> =
         request?.headers?.map { it.key to it.value }.orEmpty()
-
-    /** 投屏用的当前视频（地址 + 标题 + 请求头 + 进度） */
-    fun castVideo(): com.github.tvbox.osc.dlna.CastVideo? {
-        val req = request ?: return null
-        if (req.url.isBlank()) return null
-        return com.github.tvbox.osc.dlna.CastVideo(
-            req.url,
-            req.title,
-            HashMap(req.headers),
-            videoView.currentPosition,
-        )
-    }
 
     /** 字幕时间轴偏移，正数延后 */
     fun shiftSubtitle(deltaMs: Long) {
@@ -1609,6 +1613,8 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         main.removeCallbacks(errorWatchdog)
         liveRecoveryAttempted = false
         pendingLiveRefresh = null
+        pendingRefreshPosition = -1L
+        pendingRefreshRequestId = -1
         preloadRecoveryAttempted = false
         preloadPreparedOnce = false
         episodeWatchedMs = 0L
@@ -1631,6 +1637,7 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
 
     fun release() {
         onRefreshLive = null
+        onRefreshCurrent = null
         onPreloadTick = null
         onSeamlessAdopted = null
         onRecoverPreload = null
@@ -1914,6 +1921,47 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         if (upcoming != nextLyric) nextLyric = upcoming
     }
 
+    /**
+     * 手动刷新当前播放（状态栏「刷新」钮）：先让详情页重拉当前集播放地址，
+     * 新地址起播时按刷新那一刻的进度续播（见 play() 的 pendingRefreshPosition）；
+     * 详情页接不住（图文直链、独立播放、线路已切换等）时用原地址释放重播当前进度。
+     * 直播走已有的直播地址续期。刷新即继续播放，不停在暂停态。
+     */
+    fun refreshPlayback() {
+        val current = request ?: return
+        if (current.isLive) {
+            liveRecoveryAttempted = false
+            if (refreshLivePlayback()) return
+            releasePlayer()
+            play(current.copy(startPositionMs = 0L, autoplay = true))
+            return
+        }
+        val at = videoView.currentPosition.coerceAtLeast(0L)
+        pendingRefreshPosition = at
+        pendingRefreshRequestId = current.requestId
+        if (onRefreshCurrent?.invoke(current) == true) {
+            // 重拉期间旧流继续播，不先释放；失败由 onRefreshResolutionState 收尾
+            message = "正在刷新播放地址…"
+            return
+        }
+        pendingRefreshPosition = -1L
+        pendingRefreshRequestId = -1
+        releasePlayer()
+        play(current.copy(startPositionMs = at, autoplay = true))
+        // play() 里 resumePosition 受「记忆播放进度」开关门控，刷新续播不受它影响
+        resumePosition = at
+    }
+
+    /** 刷新重拉的解析状态收尾：失败（无新请求）时清 pending 与提示，旧流保持原样继续播。 */
+    fun onRefreshResolutionState(resolving: Boolean, resolved: PlayRequest?) {
+        if (pendingRefreshPosition < 0L || resolving) return
+        // 新地址已到：play() 已消费 pending，这里只处理仍挂着的失败情形
+        if (resolved != null && resolved.requestId != pendingRefreshRequestId) return
+        pendingRefreshPosition = -1L
+        pendingRefreshRequestId = -1
+        if (message == "正在刷新播放地址…") message = ""
+    }
+
     /** 重载当前视频，进度归零 */
     fun reload() {
         val current = request ?: return
@@ -2032,6 +2080,90 @@ class PlayerSession(context: Context) : SeamlessQueueDriver {
         introApplied = false
         outroStopped = skipOutro > 0 && duration > 0 && position >= duration - skipOutro * 1000L
         message = "已设置片头 ${skipIntro}s / 片尾 ${skipOutro}s"
+    }
+
+    // 蜂蜜TV逻辑：点按直接截取播放器实时位置（不读缓存的 position 状态，
+    // 也不做开关式清除）；片头只能在开头一段内设、片尾只能在结尾一段内设，
+    // 超出范围明确提示，绝不静默截断成 600 秒。长按清除，上下键 ±1 秒微调。
+    private fun opEdLimitMs(durationMs: Long): Long = when {
+        durationMs < 15 * 60_000L -> 3 * 60_000L
+        durationMs < 30 * 60_000L -> 6 * 60_000L
+        else -> 10 * 60_000L
+    }
+
+    private fun skipTimeText(seconds: Int): String =
+        "%02d:%02d".format(seconds / 60, seconds % 60)
+
+    /** 截取当前实时位置为片头结束点，同一部剧各集共用，下一集自动跳过 */
+    fun captureSkipIntro() {
+        val pos = videoView.currentPosition.coerceAtLeast(0L)
+        val dur = videoView.duration.coerceAtLeast(0L)
+        position = pos
+        if (dur > 0L) duration = dur
+        if (pos <= 0L || dur <= 0L) {
+            message = "还没开始播放，截取不到当前位置"
+            return
+        }
+        val limit = opEdLimitMs(dur)
+        if (pos > limit) {
+            message = "片头只能在前 ${limit / 60_000L} 分钟内设置，当前 ${skipTimeText((pos / 1000L).toInt())}"
+            return
+        }
+        val seconds = ((pos + 500L) / 1000L).toInt().coerceAtLeast(1)
+        setSkip(seconds, skipOutro)
+        message = "已设置跳过片头 ${skipTimeText(seconds)}，下一集自动跳过"
+    }
+
+    /** 截取当前实时剩余时长为片尾长度，同一部剧各集共用，下一集自动跳过 */
+    fun captureSkipOutro() {
+        val pos = videoView.currentPosition.coerceAtLeast(0L)
+        val dur = videoView.duration.coerceAtLeast(0L)
+        position = pos
+        if (dur > 0L) duration = dur
+        if (pos <= 0L || dur <= 0L || dur <= pos) {
+            message = "还没开始播放，截取不到当前位置"
+            return
+        }
+        val remain = dur - pos
+        val limit = opEdLimitMs(dur)
+        if (remain > limit) {
+            message = "片尾只能在最后 ${limit / 60_000L} 分钟内设置，当前还剩 ${skipTimeText((remain / 1000L).toInt())}"
+            return
+        }
+        val seconds = ((remain + 500L) / 1000L).toInt().coerceAtLeast(1)
+        setSkip(skipIntro, seconds)
+        // 刚在片尾起点设的，本集不立刻跳走，下一集到点自动跳
+        outroStopped = true
+        message = "已设置跳过片尾 ${skipTimeText(seconds)}，下一集自动跳；再点一次直接下一集"
+    }
+
+    /** 蜂蜜式上下键微调：上 +1 秒，下 -1 秒 */
+    fun adjustSkipIntro(deltaSeconds: Int) {
+        val next = (skipIntro + deltaSeconds).coerceIn(0, 600)
+        if (next == skipIntro) return
+        setSkip(next, skipOutro)
+        message = if (next > 0) "跳过片头 ${skipTimeText(next)}" else "已清除跳过片头"
+    }
+
+    fun adjustSkipOutro(deltaSeconds: Int) {
+        val next = (skipOutro + deltaSeconds).coerceIn(0, 600)
+        if (next == skipOutro) return
+        setSkip(skipIntro, next)
+        if (next > 0) outroStopped = true
+        message = if (next > 0) "跳过片尾 ${skipTimeText(next)}" else "已清除跳过片尾"
+    }
+
+    /** 蜂蜜式长按清除 */
+    fun clearSkipIntro() {
+        if (skipIntro <= 0) return
+        setSkip(0, skipOutro)
+        message = "已清除跳过片头"
+    }
+
+    fun clearSkipOutro() {
+        if (skipOutro <= 0) return
+        setSkip(skipIntro, 0)
+        message = "已清除跳过片尾"
     }
 
     fun updateRepeat(mode: RepeatMode) {

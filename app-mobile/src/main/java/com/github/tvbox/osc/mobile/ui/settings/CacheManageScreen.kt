@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,7 +57,7 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
-import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.Composable
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -66,7 +69,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -196,9 +199,9 @@ fun CacheManageScreen(onBack: () -> Unit, onSpiderCleared: () -> Unit) {
 
     val layout = windowLayout()
     // 横屏且够宽（平板横放、折叠屏展开、手机横放）或者本身就很宽（大平板竖放）时走左右分栏
-    val wide = layout.widthDp >= 720 && (layout.landscape || layout.widthDp >= 840)
+    val wide = !LocalSettingsEmbedded.current && layout.widthDp >= 720 && (layout.landscape || layout.widthDp >= 840)
 
-    Column(Modifier.fillMaxSize().horizontalSafePadding()) {
+    Column(Modifier.fillMaxSize().then(if (LocalSettingsEmbedded.current) Modifier else Modifier.horizontalSafePadding())) {
         Box(Modifier.readableWidth(if (wide) WideMaxWidth else 4000.dp)) {
             SettingsTopBar(
                 title = "存储与缓存",
@@ -252,7 +255,7 @@ fun CacheManageScreen(onBack: () -> Unit, onSpiderCleared: () -> Unit) {
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = {
                         confirmKind = null
                         val matches = withMatches
                         runClean(kind.name) {
@@ -260,7 +263,7 @@ fun CacheManageScreen(onBack: () -> Unit, onSpiderCleared: () -> Unit) {
                         }
                     }) { Text("清理", color = scheme.error) }
                 },
-                dismissButton = { TextButton(onClick = { confirmKind = null }) { Text("取消") } },
+                dismissButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { confirmKind = null }) { Text("取消") } },
             )
         }
     }
@@ -314,7 +317,7 @@ fun CacheManageScreen(onBack: () -> Unit, onSpiderCleared: () -> Unit) {
                     }
                 },
                 confirmButton = {
-                    TextButton(
+                    TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), 
                         enabled = picked.isNotEmpty(),
                         onClick = {
                             pickerOpen = false
@@ -323,7 +326,7 @@ fun CacheManageScreen(onBack: () -> Unit, onSpiderCleared: () -> Unit) {
                         },
                     ) { Text(if (picked.isEmpty()) "清理" else "清理 ${formatBytes(total)}", color = scheme.error) }
                 },
-                dismissButton = { TextButton(onClick = { pickerOpen = false }) { Text("取消") } },
+                dismissButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { pickerOpen = false }) { Text("取消") } },
             )
         }
     }
@@ -334,15 +337,20 @@ fun CacheManageScreen(onBack: () -> Unit, onSpiderCleared: () -> Unit) {
 /** 竖屏：单列，宽度上限沿用设置页的 720dp 阅读宽度 */
 @Composable
 private fun CompactBody(ui: CacheUi, onSmart: () -> Unit, onCustom: () -> Unit, onClear: (CacheKind) -> Unit) {
+    val scroll = rememberScrollState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scroll)
             .navigationBarsPadding()
             .readableWidth()
             .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
     ) {
-        OverviewHero(ui, wide = false, shortHeight = false, onSmart = onSmart, onCustom = onCustom)
+        // 焦点回到概览区（首个可聚焦钮在概览下半部）时滚回最顶：
+        // 只靠 bringIntoView 露出按钮，概览上半部永远滚不回来（Koh 真机「回不到顶部」）
+        OverviewHero(ui, wide = false, shortHeight = false, onSmart = onSmart, onCustom = onCustom,
+            onFocusTop = { if (scroll.value > 0) scope.launch { scroll.animateScrollTo(0) } })
 
         SectionHeader("缓存效果", "缓存帮你省下的等待和流量")
         MetricTiles(ui, compact = true)
@@ -378,15 +386,18 @@ private fun WideBody(
             Modifier.fillMaxSize().padding(horizontal = hPad),
             horizontalArrangement = Arrangement.spacedBy(gap),
         ) {
+            val leftScroll = rememberScrollState()
+            val leftScope = androidx.compose.runtime.rememberCoroutineScope()
             Column(
                 Modifier
                     .width(side)
                     .fillMaxHeight()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(leftScroll)
                     .navigationBarsPadding()
                     .padding(top = 8.dp, bottom = 24.dp),
             ) {
-                OverviewHero(ui, wide = true, shortHeight = shortHeight, onSmart = onSmart, onCustom = onCustom)
+                OverviewHero(ui, wide = true, shortHeight = shortHeight, onSmart = onSmart, onCustom = onCustom,
+                    onFocusTop = { if (leftScroll.value > 0) leftScope.launch { leftScroll.animateScrollTo(0) } })
                 CacheFootnote()
             }
             Column(
@@ -463,12 +474,15 @@ private fun OverviewHero(
     shortHeight: Boolean,
     onSmart: () -> Unit,
     onCustom: () -> Unit,
+    onFocusTop: () -> Unit = {},
 ) {
     val accent = settingsAccent()
     val report = ui.report
     // 壁纸上强调色就是文字色，光晕压淡一些，不然整块发灰
     val glow = if (settingsOnWallpaper()) 0.06f else 0.14f
-    SettingsSurface {
+    SettingsSurface(
+        modifier = Modifier.onFocusChanged { if (it.hasFocus) onFocusTop() },
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -1244,7 +1258,7 @@ private fun ClearAction(category: CacheCategory, look: KindLook, working: Boolea
                 modifier = Modifier.size(18.dp),
             )
             working -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = look.color)
-            else -> IconButton(onClick = onClear, enabled = enabled && category.bytes > 0) {
+            else -> IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), onClick = onClear, enabled = enabled && category.bytes > 0) {
                 Icon(
                     Icons.Rounded.DeleteOutline,
                     contentDescription = "清理${look.title}",
@@ -1328,12 +1342,12 @@ private fun CategoryRow(
 /** 扫描中的呼吸灰块 */
 @Composable
 private fun PulseBox(modifier: Modifier, radius: Dp = 4.dp) {
-    val pulse by rememberInfiniteTransition(label = "skeleton").animateFloat(
+    val pulse = if (isTvUi()) 0.08f else rememberInfiniteTransition(label = "skeleton").animateFloat( // 流畅版 TV 骨架静态
         initialValue = 0.05f,
         targetValue = 0.11f,
         animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
         label = "skeletonAlpha",
-    )
+    ).value
     Box(modifier.clip(RoundedCornerShape(radius)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = pulse)))
 }
 

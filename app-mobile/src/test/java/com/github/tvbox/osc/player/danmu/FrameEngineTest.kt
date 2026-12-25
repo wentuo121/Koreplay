@@ -60,7 +60,13 @@ class FrameEngineTest {
                     lastPos = pos
                     lastChange = nextSample
                 }
-                val advancing = if (clock.isRunning) moved || nextSample - lastChange < 320_000_000L else moved
+                // 与生产一致：缓冲时控制器报 playing=false（isPlaying 排除 STATE_BUFFERING），
+                // 引擎直接停钟；其余情况按 FrameDanmakuEngine 的公式，停滞宽限 750ms。
+                val advancing = when {
+                    player.stalledAt != null -> false
+                    clock.isRunning -> moved || nextSample - lastChange < 750_000_000L
+                    else -> moved
+                }
                 clock.onSample(pos.toDouble(), nextSample, advancing, player.speed)
                 nextSample += sampleEvery
             }
@@ -119,8 +125,8 @@ class FrameEngineTest {
         }
         // 缓冲恢复后时钟不跳：最大单帧推进不超过 3 帧的量
         assertTrue("恢复时跳了 ${result.steps.max()}ms", result.steps.max() < 1000.0 / 120 * 3)
-        // 恢复两秒后重新跟上视频
-        assertTrue(result.syncErrors.takeLast(120 * 5).all { it < 30.0 })
+        // 恢复两秒后重新跟上视频（记录从 2s 起，末 8s 即 12s 之后）
+        assertTrue(result.syncErrors.takeLast(120 * 8).all { it < 30.0 })
     }
 
     @Test fun seekRealignsImmediately() {

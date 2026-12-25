@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 package com.github.tvbox.osc.mobile.ui.player
 
 import android.content.ClipData
@@ -23,9 +24,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.SmartDisplay
@@ -42,6 +45,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +53,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -59,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardOptions
 import com.github.tvbox.osc.mobile.data.Episode
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.ui.danmaku.DanmakuEffectsSettings
 import com.github.tvbox.osc.mobile.ui.theme.UiStyle
@@ -71,11 +81,11 @@ import xyz.doikki.videoplayer.player.VideoView
 enum class PlayerSheet {
     None,
     Speed,
+    Brightness,
     Audio,
     VideoTrack,
     Subtitle,
     Url,
-    Cast,
     DanmakuSearch,
     DanmakuSettings,
     DanmakuStyle,
@@ -92,6 +102,7 @@ enum class PlayerSheet {
 internal fun PlayerSheet.isPagePanel(): Boolean = when (this) {
     PlayerSheet.None,
     PlayerSheet.Speed,
+    PlayerSheet.Brightness,
     PlayerSheet.Scale,
     PlayerSheet.Audio,
     PlayerSheet.VideoTrack,
@@ -148,6 +159,15 @@ internal fun PlayerSheets(
     visible: Boolean = true,
     sheetAnchorTop: Dp? = null,
 ) = WithUiStyle(if (PlaybackPrefs.iosPanels()) UiStyle.MODERN else UiStyle.CLASSIC) {
+    // 弹幕外观子页返回时落回「外观、色池与字体」行；从别处新开弹幕设置则落第一行开关
+    var danmakuStyleReturn by remember { mutableStateOf(false) }
+    var previousSheet by remember { mutableStateOf(PlayerSheet.None) }
+    LaunchedEffect(sheet) {
+        if (sheet == PlayerSheet.DanmakuSettings && previousSheet != PlayerSheet.DanmakuStyle) {
+            danmakuStyleReturn = false
+        }
+        previousSheet = sheet
+    }
     when (sheet) {
         PlayerSheet.None -> Unit
 
@@ -167,6 +187,82 @@ internal fun PlayerSheets(
                 )
             },
         )
+
+        PlayerSheet.Brightness -> {
+            // 亮度滑杆，遥控左右键可调（ProSettingSlider 已接焦点/按键）。
+            // 非持有者：关面板不还原，TV 走遮罩压暗、手机走窗口亮度
+            val brightness = rememberPlayerBrightness(owning = false)
+            var level by remember { mutableStateOf(brightness.gestureStart) }
+            val tvFrosted = panelTvFocusEnabled()
+            val frosted = rememberTvFrostedPalette()
+            val shape = RoundedCornerShape(if (tvFrosted) 26.dp else 18.dp)
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomEnd) {
+                Column(
+                    Modifier.padding(end = 48.dp, bottom = 104.dp).width(340.dp)
+                        .then(
+                            if (tvFrosted) {
+                                Modifier.tvFrostedGlass(shape, frosted)
+                            } else {
+                                Modifier.clip(shape)
+                                    .background(Color(0xF21C1C1E))
+                                    .border(0.5.dp, Color(0x26FFFFFF), shape)
+                            },
+                        )
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        // 亮度浮层焦点陷阱：上下不逃回坞，左右调值，返回关层回亮度钮
+                        .focusProperties { exit = { FocusRequester.Cancel } }
+                        .focusGroup(),
+                ) {
+                    TvFrostedTheme(frosted, enabled = tvFrosted) {
+                        if (tvFrosted) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    Modifier.size(30.dp).clip(CircleShape)
+                                        .background(Brush.linearGradient(listOf(Color(0xFFFFB020), Color(0xFFFF7A59)))),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Brightness6, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("亮度", color = frosted.label, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                    Text("50% 是原画面基准", color = frosted.secondary, fontSize = 12.sp)
+                                }
+                                Text(
+                                    "${(level * 100).toInt()}%",
+                                    color = Color(0xFF141433),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                                        .background(Color.White)
+                                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                        }
+                        ProSettingSlider(
+                            label = if (tvFrosted) "左右键调节" else "亮度",
+                            value = level,
+                            range = 0.02f..1f,
+                            valueLabel = if (tvFrosted) "" else "${(level * 100).toInt()}%",
+                            onReset = { level = brightness.defaultLevel; brightness.set(brightness.defaultLevel) },
+                            onChange = { level = it; brightness.set(it) },
+                            onCommit = { level = it; brightness.set(it) },
+                            autoFocus = true,
+                            baselineFraction = (0.5f - 0.02f) / 0.98f,
+                            accentColor = if (tvFrosted) Color(0xFFFF7A1A) else null,
+                        )
+                        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                            Text("暗", color = if (tvFrosted) frosted.tertiary else Color(0x99FFFFFF), fontSize = 11.sp)
+                            Spacer(Modifier.weight(1f))
+                            Text("50% 基准", color = if (tvFrosted) frosted.label else Color(0x99FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.weight(1f))
+                            Text("亮", color = if (tvFrosted) frosted.tertiary else Color(0x99FFFFFF), fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
 
         PlayerSheet.Audio -> TrackPopover(
             tracks = session.tracks(TrackKind.Audio),
@@ -219,15 +315,6 @@ internal fun PlayerSheets(
             }
         }
 
-        PlayerSheet.Cast -> PlayerPanel(
-            "投屏",
-            anchorTop = sheetAnchorTop,
-            visible = visible,
-            onDismiss = onDismiss,
-        ) {
-            CastSheet(session = session)
-        }
-
         PlayerSheet.DanmakuSearch -> PlayerPanel(
             title = "弹幕搜索",
             scrollable = false,
@@ -244,7 +331,14 @@ internal fun PlayerSheets(
             visible = visible,
             onDismiss = onDismiss,
         ) {
-            DanmakuSettingsContent(session = session, onOpenStyle = { onOpenSheet(PlayerSheet.DanmakuStyle) })
+            DanmakuSettingsContent(
+                session = session,
+                returnToStyle = danmakuStyleReturn,
+                onOpenStyle = {
+                    danmakuStyleReturn = true
+                    onOpenSheet(PlayerSheet.DanmakuStyle)
+                },
+            )
         }
 
         PlayerSheet.DanmakuStyle -> PlayerPanel(
@@ -492,7 +586,7 @@ private fun SubtitleSheetContent(session: PlayerSession, onDismiss: () -> Unit) 
 
 /** 弹幕设置：开关 + 带重置的滑条，拖动实时预览、松手持久化 */
 @Composable
-private fun DanmakuSettingsContent(session: PlayerSession, onOpenStyle: () -> Unit) {
+private fun DanmakuSettingsContent(session: PlayerSession, returnToStyle: Boolean = false, onOpenStyle: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val style = com.github.tvbox.osc.mobile.ui.danmaku.rememberDanmakuStyleState { session.refreshDanmakuStyle() }
     // 拖动期间的全部当前值：任何一根滑条变化都用整组值做引擎预览
@@ -507,7 +601,7 @@ private fun DanmakuSettingsContent(session: PlayerSession, onOpenStyle: () -> Un
 
     Column {
         Text(
-            text = "拖动实时生效，松手保存",
+            text = "左右键调节、确认键重置，拖动实时生效",
             fontSize = 11.sp,
             color = scheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 6.dp),
@@ -535,6 +629,7 @@ private fun DanmakuSettingsContent(session: PlayerSession, onOpenStyle: () -> Un
         }
         PanelRow(
             title = "外观、色池与字体",
+            initialFocus = returnToStyle,
             detail = com.github.tvbox.osc.mobile.ui.danmaku.DanmakuFontStore.nameOf(style.font),
             icon = androidx.compose.material.icons.Icons.Rounded.Palette,
             onClick = onOpenStyle,
@@ -546,6 +641,8 @@ private fun DanmakuSettingsContent(session: PlayerSession, onOpenStyle: () -> Un
             value = lines.toFloat(),
             range = 1f..10f,
             valueLabel = "$lines 行",
+            step = 1f,
+            remoteReset = true,
             onReset = {
                 lines = 6
                 preview()
@@ -563,6 +660,8 @@ private fun DanmakuSettingsContent(session: PlayerSession, onOpenStyle: () -> Un
             value = scale,
             range = 0.5f..2f,
             valueLabel = "${(scale * 100).toInt()}%",
+            step = 0.05f,
+            remoteReset = true,
             onReset = {
                 scale = 1f
                 preview()
@@ -580,6 +679,8 @@ private fun DanmakuSettingsContent(session: PlayerSession, onOpenStyle: () -> Un
             value = speed,
             range = 0.5f..2.5f,
             valueLabel = "${(speed * 100).toInt()}%",
+            step = 0.05f,
+            remoteReset = true,
             onReset = {
                 speed = 1f
                 preview()
@@ -597,6 +698,8 @@ private fun DanmakuSettingsContent(session: PlayerSession, onOpenStyle: () -> Un
             value = alpha,
             range = 0.1f..1f,
             valueLabel = "${(alpha * 100).toInt()}%",
+            step = 0.05f,
+            remoteReset = true,
             onReset = {
                 alpha = 1f
                 preview()
@@ -614,6 +717,8 @@ private fun DanmakuSettingsContent(session: PlayerSession, onOpenStyle: () -> Un
             value = stroke.toFloat(),
             range = 0f..7f,
             valueLabel = stroke.toString(),
+            step = 1f,
+            remoteReset = true,
             onReset = {
                 stroke = 0
                 preview()
@@ -679,16 +784,19 @@ private fun DanmakuDelayContent(session: PlayerSession, onDismiss: () -> Unit) {
             )
         }
         Spacer(Modifier.height(14.dp))
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        // 初始焦点落分段控件（旧版时延面板无任何初始候选，焦点留在坞上方向键乱走）
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().panelInitialFocus(true)) {
             SegmentedButton(
                 selected = ahead,
                 onClick = { ahead = true },
                 shape = SegmentedButtonDefaults.itemShape(0, 2),
+                modifier = Modifier.tvHasFocusRing(RoundedCornerShape(12.dp)),
             ) { Text("提前", fontSize = 13.sp) }
             SegmentedButton(
                 selected = !ahead,
                 onClick = { ahead = false },
                 shape = SegmentedButtonDefaults.itemShape(1, 2),
+                modifier = Modifier.tvHasFocusRing(RoundedCornerShape(12.dp)),
             ) { Text("延后", fontSize = 13.sp) }
         }
         Spacer(Modifier.height(12.dp))
@@ -729,6 +837,10 @@ private fun DanmakuDelayContent(session: PlayerSession, onDismiss: () -> Unit) {
             ).forEach { (label, offset) ->
                 Box(
                     Modifier
+                        .panelInitialFocus()
+                        .tvFocusHighlight(
+                            RoundedCornerShape(999.dp), scaleAmount = 1f, outlineInset = 2.dp,
+                        )
                         .clip(RoundedCornerShape(999.dp))
                         .background(scheme.secondaryContainer)
                         .clickable {
@@ -750,7 +862,10 @@ private fun DanmakuDelayContent(session: PlayerSession, onDismiss: () -> Unit) {
         }
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth()) {
-            OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f).panelInitialFocus().tvHasFocusRing(RoundedCornerShape(999.dp)),
+            ) {
                 Text("取消", fontSize = 13.sp)
             }
             Spacer(Modifier.width(12.dp))
@@ -759,7 +874,7 @@ private fun DanmakuDelayContent(session: PlayerSession, onDismiss: () -> Unit) {
                     session.setDanmakuOffset(currentOffsetMs())
                     onDismiss()
                 },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).panelInitialFocus().tvHasFocusRing(RoundedCornerShape(999.dp)),
             ) {
                 Text("确认", fontSize = 13.sp)
             }
@@ -792,10 +907,16 @@ private fun DelayAdjustCard(
             }
             Text(valueLabel, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(8.dp))
-            IconButton(onClick = onMinus, modifier = Modifier.size(32.dp)) {
+            IconButton(
+                onClick = onMinus,
+                modifier = Modifier.size(32.dp).panelInitialFocus().tvHasFocusRing(CircleShape),
+            ) {
                 Icon(Icons.Rounded.RemoveCircleOutline, contentDescription = "减少", modifier = Modifier.size(22.dp))
             }
-            IconButton(onClick = onPlus, modifier = Modifier.size(32.dp)) {
+            IconButton(
+                onClick = onPlus,
+                modifier = Modifier.size(32.dp).panelInitialFocus().tvHasFocusRing(CircleShape),
+            ) {
                 Icon(Icons.Rounded.AddCircleOutline, contentDescription = "增加", modifier = Modifier.size(22.dp))
             }
         }
@@ -810,7 +931,7 @@ private fun DelayAdjustCard(
             suffix = { Text(if (title == "分钟") "分" else "秒", fontSize = 13.sp) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().panelInitialFocus().tvHasFocusRing(RoundedCornerShape(12.dp)),
         )
     }
 }

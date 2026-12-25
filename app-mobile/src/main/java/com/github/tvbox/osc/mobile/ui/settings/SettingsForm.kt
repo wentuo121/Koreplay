@@ -54,9 +54,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.github.tvbox.osc.mobile.ui.component.tvReadableScroll
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -99,6 +105,8 @@ fun SettingsFormDialog(
     dismissText: String? = "取消",
     /** 换掉默认的「图标 + 标题 + 说明」头部（关于页的应用图标头图）；右上角关闭按钮照常保留 */
     header: (@Composable () -> Unit)? = null,
+    /** 纯长文内容（免责声明）：整块可聚焦、上下键滚动；表单内容绝不能开，滚动区会吃掉字段间的上下键 */
+    readableContent: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(
@@ -118,9 +126,9 @@ fun SettingsFormDialog(
                         .widthIn(max = 520.dp)
                         .fillMaxWidth()
                         .heightIn(max = (screenHeight - 48).coerceAtLeast(320).dp)
-                        .shadow(24.dp, CardShape, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.28f))
                         .clip(CardShape)
-                        .background(scheme.surface)
+                        .background(Color(0xFF23233F))
+                        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha=0.10f), Color.Transparent), endY = 420f))
                         .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.07f), Color.Transparent), endY = 420f))
                         .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), CardShape),
                 ) {
@@ -144,9 +152,12 @@ fun SettingsFormDialog(
                         }
                         Box(
                             Modifier
-                                .size(36.dp)
+                                .size(38.dp)
+                                .tvFocusHighlight(RoundedCornerShape(50), scaleAmount = 1f)
                                 .clip(RoundedCornerShape(50))
-                                .clickable(enabled = !loading, onClick = onDismiss),
+                                .clickable(enabled = !loading, indication = null,
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                    onClick = onDismiss),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(Icons.Rounded.Close, "关闭", tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
@@ -158,6 +169,7 @@ fun SettingsFormDialog(
                     Box(Modifier.weight(1f, fill = false)) {
                         Column(
                             Modifier
+                                .then(if (readableContent) Modifier.tvReadableScroll(scroll) else Modifier.focusProperties { canFocus = false })
                                 .verticalScroll(scroll)
                                 .padding(horizontal = 22.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -176,7 +188,14 @@ fun SettingsFormDialog(
                     if (scroll.canScrollForward || scroll.canScrollBackward) {
                         Box(Modifier.fillMaxWidth().height(0.5.dp).background(scheme.outlineVariant.copy(alpha = 0.6f)))
                     }
-                    // 底部按钮
+                    // 底部按钮：Material 按钮焦点在子节点，必须 hasFocus 白框（tvFocusHighlight 永不亮）；
+                    // 打开默认落取消（无取消落确认），免得焦点还停在弹窗外、方向键先乱跳
+                    val dismissFocus = remember { FocusRequester() }
+                    val confirmFocus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) {
+                        kotlinx.coroutines.delay(90)
+                        runCatching { (if (dismissText != null) dismissFocus else confirmFocus).requestFocus() }
+                    }
                     Row(
                         Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 22.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -187,14 +206,14 @@ fun SettingsFormDialog(
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.dp, scheme.outlineVariant),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.onSurface),
-                            modifier = Modifier.weight(1f).height(50.dp),
+                            modifier = Modifier.weight(1f).height(50.dp).focusRequester(dismissFocus).tvHasFocusRing(RoundedCornerShape(16.dp)),
                         ) { Text(dismissText, fontSize = 15.sp, fontWeight = FontWeight.Medium) }
                         Button(
                             onClick = onConfirm,
                             enabled = confirmEnabled && !loading,
                             shape = RoundedCornerShape(16.dp),
                             contentPadding = PaddingValues(horizontal = 16.dp),
-                            modifier = Modifier.weight(1.4f).height(50.dp),
+                            modifier = Modifier.weight(1.4f).height(50.dp).focusRequester(confirmFocus).tvHasFocusRing(RoundedCornerShape(16.dp)),
                         ) {
                             if (loading) {
                                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = scheme.onPrimary)
@@ -319,6 +338,7 @@ fun SettingsFormChip(icon: ImageVector, text: String, onClick: () -> Unit, modif
     val accent = scheme.primary
     Row(
         modifier
+            .tvFocusHighlight(RoundedCornerShape(50), scaleAmount = 1f)
             .clip(RoundedCornerShape(50))
             .background(accent.copy(alpha = if (enabled) 0.10f else 0.04f))
             .clickable(enabled = enabled, onClick = onClick)
@@ -391,7 +411,7 @@ fun SettingsFormExpandable(
             .border(1.dp, scheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(16.dp)),
     ) {
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 14.dp, vertical = 13.dp),
+            Modifier.fillMaxWidth().tvFocusHighlight(RoundedCornerShape(16.dp), scaleAmount = 1f).clickable(onClick = onToggle).padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {

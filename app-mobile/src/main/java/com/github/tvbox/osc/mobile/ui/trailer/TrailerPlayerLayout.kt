@@ -21,7 +21,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -92,7 +91,7 @@ internal fun TrailerPlayerLayout(
                 val previewWidth = minOf(maxWidth, 580.dp, ((maxHeight - if (compact) 154.dp else 200.dp).coerceAtLeast(80.dp)) * 16f / 9f + 24.dp)
                 val shape = RoundedCornerShape(26.dp)
                 val card = if (fullscreen) Modifier.fillMaxSize() else Modifier.align(if (wide) Alignment.BottomEnd else Alignment.BottomCenter)
-                    .width(previewWidth).shadow(16.dp, shape).clip(shape)
+                    .width(previewWidth).clip(shape)
                 Box(card) {
                     if (!fullscreen) TmdbFrostedBackdrop(artwork, shape)
                     val padding = if (fullscreen) Modifier else Modifier.padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 12.dp)
@@ -255,7 +254,7 @@ private fun TrailerOptionAnchor(
                 val width = when (kind) { TrailerPanel.Quality -> 174.dp; TrailerPanel.Episodes -> 290.dp; TrailerPanel.Volume -> 228.dp }
                 val heading = when (kind) { TrailerPanel.Quality -> "画质"; TrailerPanel.Episodes -> "选集"; TrailerPanel.Volume -> "音量" }
                 Box(Modifier.width(minOf(width, (config.screenWidthDp.dp - 24.dp).coerceAtLeast(1.dp)))
-                    .shadow(12.dp, shape).clip(shape)) {
+                    .clip(shape)) {
                     TmdbFrostedBackdrop(artwork, shape)
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         Text(heading, Modifier.padding(start = 6.dp, bottom = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,

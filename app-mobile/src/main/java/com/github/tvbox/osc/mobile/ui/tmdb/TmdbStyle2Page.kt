@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -72,6 +73,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.tvLazyRowFocusScroll
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -142,10 +155,16 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
+import com.github.tvbox.osc.mobile.ui.component.tvImageFocusRing
 
 private val Style2Bg = Color(0xFF10151A)
 private val Style2White = Color(0xFFF5F7F8)
 private val Style2Muted = Color(0xFFB1BAC2)
+
+/** 流畅版 TV：样式二原为触摸页，clickable 无焦点框、无初始焦点，遥控上下左右落点不可见（Koh 真机反馈方向键全死）。
+ * 统一白描边只描边不缩放，与全应用白焦点一致。 */
+private fun Modifier.style2TvFocus(shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(12.dp)): Modifier =
+    tvFocusHighlight(shape, scaleAmount = 1f, outlineInset = 2.dp)
 private data class Style2HeroSlide(val path: String, val poster: Boolean)
 private data class Style2HeroAction(val icon: androidx.compose.ui.graphics.vector.ImageVector, val label: String, val onClick: () -> Unit)
 private data class Style2PickerEntry(val label: String, val secondary: String?, val selected: Boolean, val onSelect: () -> Unit)
@@ -194,6 +213,17 @@ internal fun TmdbStyle2Page(
     val scope = rememberCoroutineScope()
     val heroListState = rememberLazyListState()
     val scroll = rememberScrollState()
+    val playFocus = remember { FocusRequester() }
+    // 入口落焦等内容就绪再试：骨架期播放钮未组合，旧版固定 180/530ms 两次
+    // 失败就放弃，内容到了没人落焦（播放钮无焦点框、方向键失灵）。
+    // loading 结束（或已是缓存内容）后逐次重试到落焦，AnimatedContent 淡入期也覆盖。
+    LaunchedEffect(tmdbId, isMovie, state.loading) {
+        if (state.loading) return@LaunchedEffect
+        repeat(14) { attempt ->
+            if (attempt > 0) delay(150)
+            if (runCatching { playFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+        }
+    }
     val pickerHaze = rememberHazeState()
     var picker by remember(tmdbId, isMovie) { mutableStateOf<Style2PickerRequest?>(null) }
     var pageOrigin by remember { mutableStateOf(IntOffset.Zero) }
@@ -217,12 +247,24 @@ internal fun TmdbStyle2Page(
     val favoriteRef = vodRef?.takeIf { TmdbStore.inlinePlaybackActive && !it.sourceKey.isNullOrBlank() && it.vodId.isNotBlank() }
     var favoriteSaved by remember(tmdbId, isMovie, favoriteRef) { mutableStateOf(false) }
     val overlayOpen = galleryOpen || synopsisOpen || personOpen > 0 || picker != null
-    val pinPx = with(density) { 260.dp.roundToPx() }
+    // 横屏 hero 标题顶约在 heroHeight-290dp 处，下滑约 104dp 就钻到固定顶栏底下；
+    // 旧 pin 260dp 太晚，104~260dp 区间标题/评分与透明顶栏的返回钮重叠。
+    // pin 提前到标题抵达顶栏时，顶栏底色在抵达前先渐入到不透明，内容从顶栏下收起不重叠。
+    val pinPx = with(density) { (if (landscape) 108.dp else 260.dp).roundToPx() }
     val pinned by remember(scroll, pinPx) { derivedStateOf { scroll.value >= pinPx } }
+    val topBarAlpha by remember(scroll, pinPx) {
+        derivedStateOf { ((scroll.value / (pinPx * 0.8f)).coerceIn(0f, 1f) * 20).roundToInt() / 20f }
+    }
+    // 正文区（选集/团队/相似等）是否持有焦点：回顶拦截只在焦点已离开正文时生效
+    var bodyFocus by remember { mutableStateOf(false) }
 
     LaunchedEffect(tmdbId, isMovie) {
         rawMedia = null
         if (tmdbId <= 0) return@LaunchedEffect
+        // 非首屏补充数据延后：等核心详情出骨架后再拉大 append 包，
+        // 不与详情/主图抢带宽和解析 CPU（进去太慢的一半在这）
+        while (vm.state.value.loading) delay(120)
+        delay(400)
         try {
             val endpoint = "/" + (if (isMovie) "movie" else "tv") + "/" + tmdbId
             val media = TmdbApi.detailSupplement(
@@ -241,6 +283,8 @@ internal fun TmdbStyle2Page(
         } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
     }
     LaunchedEffect(tmdbId, isMovie, TmdbStore.mdbListKey) {
+        while (vm.state.value.loading) delay(120)
+        delay(600)
         val mdbKey = TmdbStore.mdbListKey
         val cachedMdb = if (tmdbId > 0) MdbListRatings.cachedAll(tmdbId, isMovie, mdbKey)?.let {
             if (it.length() > 0) it else null
@@ -441,7 +485,7 @@ internal fun TmdbStyle2Page(
                 // Keep Compose's carousel above the display-only Android video so it
                 // owns dragging. Alpha hides only its artwork, without removing input.
                 if (slides.isNotEmpty()) LazyRow(state = heroListState,
-                    modifier = Modifier.fillMaxSize().testTag("tmdb-style2-hero-pager")
+                    modifier = Modifier.fillMaxSize().focusProperties { canFocus = false }.testTag("tmdb-style2-hero-pager")
                         .graphicsLayer { alpha = artworkAlpha },
                     flingBehavior = rememberSnapFlingBehavior(heroListState)) {
                     itemsIndexed(slides, key = { _, item -> item.path }) { _, item ->
@@ -475,11 +519,26 @@ internal fun TmdbStyle2Page(
         }
 
         val outerColor = pageColor
-        Box(Modifier.fillMaxSize().background(outerColor).onGloballyPositioned {
+        Box(Modifier.fillMaxSize().background(outerColor)
+            // 下滑后上键回顶：焦点离开正文（hero/顶栏）且页面已下滑时，上键不再落到
+            // 固定顶栏的返回钮/hero 中间项（那样滚动位置不归零，返不到最上方），
+            // 直接滚回顶并把焦点还给播放钮；已在顶部时不拦截，照常上移到返回钮。
+            .onPreviewKeyEvent { e ->
+                if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp &&
+                    !overlayOpen && !bodyFocus && scroll.value > 0
+                ) {
+                    scope.launch {
+                        scroll.animateScrollTo(0, tween(220))
+                        runCatching { playFocus.requestFocus() }
+                    }
+                    true
+                } else false
+            }
+            .onGloballyPositioned {
             val position = it.positionInWindow()
             pageOrigin = IntOffset(position.x.roundToInt(), position.y.roundToInt())
-        }.then(if (synopsisOpen || personOpen > 0) Modifier.blur(12.dp) else Modifier)) {
-            Box(Modifier.align(Alignment.TopCenter).widthIn(max = contentLimit).fillMaxSize().background(pageColor).hazeSource(pickerHaze).verticalScroll(scroll)) {
+        }.then(if (!isTvUi() && (synopsisOpen || personOpen > 0)) Modifier.blur(12.dp) else Modifier)) { // 流畅版 TV 弹窗时不全屏模糊
+            Box(Modifier.align(Alignment.TopCenter).widthIn(max = contentLimit).fillMaxSize().background(pageColor).then(if (isTvUi()) Modifier else Modifier.hazeSource(pickerHaze)).focusProperties { canFocus = false }.verticalScroll(scroll)) { // 流畅版 TV 不做 haze 捕获
                 if (landscape) heroBackdrop(Modifier.fillMaxWidth().height(backdropHeight), viewportWidth)
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     BoxWithConstraints(Modifier.widthIn(max = contentLimit).fillMaxWidth().heightIn(min = if (landscape) heroHeight else 0.dp)
@@ -503,7 +562,7 @@ internal fun TmdbStyle2Page(
                             add(Style2HeroAction(Style2RefreshGlyph, if (landscape) "切换剧照" else "切换海报", cycleArtwork))
                         }
                         val heroActions: @Composable () -> Unit = {
-                            Style2HeroActions(secondary, if (landscape && vodRef == null) "搜索播放" else "播放", onPlay, landscape, if (compact) 8.dp else 12.dp)
+                            Style2HeroActions(secondary, if (landscape && vodRef == null) "搜索播放" else "播放", onPlay, landscape, if (compact) 8.dp else 12.dp, playFocus)
                         }
                         Box(Modifier.matchParentSize()) {
                             if (!landscape) heroBackdrop(Modifier.fillMaxSize(), width)
@@ -512,13 +571,13 @@ internal fun TmdbStyle2Page(
                                 verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 if (slides.size > 1) Column(Modifier.width(22.dp).heightIn(min = 38.dp).clip(RoundedCornerShape(12.dp))
                                     .background(Color.White.copy(alpha = .14f)).border(1.dp, Color.White.copy(alpha = .32f), RoundedCornerShape(12.dp))
-                                    .clickable { scope.launch { heroListState.animateScrollToItem((heroIndex + 1) % slides.size) } }.padding(vertical = 6.dp),
+                                    .style2TvFocus().clickable { scope.launch { heroListState.animateScrollToItem((heroIndex + 1) % slides.size) } }.padding(vertical = 6.dp),
                                     verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
                                     repeat(minOf(slides.size, 3)) { index -> Box(Modifier.size(if (heroIndex % minOf(slides.size, 3) == index) 8.dp else 4.dp).clip(CircleShape)
                                         .background(if (heroIndex % minOf(slides.size, 3) == index) Color.White else Color.White.copy(alpha = .55f))) }
                                 }
                                 if (previewEnabled && previewHasFrame) Box(Modifier.size(30.dp).clip(CircleShape).background(Color(0x8814181D))
-                                    .border(1.dp, Color.White.copy(alpha = .33f), CircleShape).clickable { previewMuted = !previewMuted }, Alignment.Center) {
+                                    .border(1.dp, Color.White.copy(alpha = .33f), CircleShape).style2TvFocus().clickable { previewMuted = !previewMuted }, Alignment.Center) {
                                     Icon(if (previewMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                                         if (previewMuted) "开启预告片声音" else "静音预告片", tint = Color.White, modifier = Modifier.size(17.dp))
                                 }
@@ -536,9 +595,9 @@ internal fun TmdbStyle2Page(
                                 if (logoUrl.isNotBlank()) AsyncImage(model = rememberPicModel(logoUrl), contentDescription = "查看" + state.title + "标题标志",
                                     contentScale = ContentScale.Fit, alignment = if (landscape) Alignment.BottomStart else Alignment.BottomCenter,
                                     modifier = Modifier.width(if (landscape) minOf(infoWidth * .78f, 300.dp) else metrics.portraitLogoMaxWidth(portraitInfoWidth)).height(logoHeight)
-                                        .clickable { logoPath?.let { logoPreviewRequest = tmdbId to it } })
+                                        .style2TvFocus().clickable { logoPath?.let { logoPreviewRequest = tmdbId to it } })
                                 else Text(state.title, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 34.5.sp,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = infoTextAlignment, modifier = Modifier.fillMaxWidth().clickable { synopsisOpen = true })
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = infoTextAlignment, modifier = Modifier.fillMaxWidth().style2TvFocus().clickable { synopsisOpen = true })
                             }
                             val countryCode = rawMedia?.optJSONArray("origin_country")?.optString(0)?.takeIf(String::isNotBlank)
                                 ?: rawMedia?.optJSONArray("production_countries")?.optJSONObject(0)?.optString("iso_3166_1").orEmpty()
@@ -563,7 +622,7 @@ internal fun TmdbStyle2Page(
                                 modifier = Modifier.padding(top = if (compact) 5.dp else 7.dp).height(16.dp))
                             Text(overview, color = Color.White.copy(alpha = .92f), fontSize = 12.5.sp, lineHeight = 20.sp,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Start, modifier = Modifier.fillMaxWidth()
-                                    .padding(top = if (compact) 6.dp else 10.dp).height(40.dp).clickable { synopsisOpen = true })
+                                    .padding(top = if (compact) 6.dp else 10.dp).height(40.dp).style2TvFocus().clickable { synopsisOpen = true })
                             val heroRatings = remember(ratings, state.vote, tmdbId) {
                                 if (ratings.length() == 1 && ratings.optJSONObject(0)?.optString("source") == "douban" &&
                                     tmdbId > 0 && (state.vote ?: 0.0) > 0.0
@@ -576,6 +635,7 @@ internal fun TmdbStyle2Page(
                         }
                     }
 
+                    Column(Modifier.onFocusChanged { bodyFocus = it.hasFocus }) {
                     Style2DetailBody(
                         state = state.copy(images = pageImages), media = rawMedia, isMovie = isMovie, landscape = landscape,
                         screenWidth = screenWidth, metrics = metrics, parentalGuide = parentalGuide,
@@ -594,6 +654,7 @@ internal fun TmdbStyle2Page(
                         onLogoPreviewConsumed = { logoPreviewRequest = null },
                         pickerKind = picker?.kind, onPickerChange = { picker = it },
                     )
+                    }
                 }
             }
             val navGutter = metrics.navGutter
@@ -601,12 +662,12 @@ internal fun TmdbStyle2Page(
             val navSafeWidth = with(density) { (navSafeInsets.getLeft(density, layoutDirection) + navSafeInsets.getRight(density, layoutDirection)).toDp() }
             val backMaxWidth = ((minOf(screenWidth, contentLimit) - navGutter * 2 - navSafeWidth) * .68f).coerceAtLeast(40.dp)
             Row(Modifier.align(Alignment.TopCenter).widthIn(max = contentLimit).fillMaxWidth()
-                .background(Brush.verticalGradient(colorStops = arrayOf(0f to pageColor.copy(alpha = if (pinned) .95f else 0f), .65f to pageColor.copy(alpha = if (pinned) .82f else 0f), 1f to Color.Transparent)))
+                .background(Brush.verticalGradient(colorStops = arrayOf(0f to pageColor.copy(alpha = .95f * topBarAlpha), .65f to pageColor.copy(alpha = .82f * topBarAlpha), 1f to Color.Transparent)))
                 .windowInsetsPadding(contentInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                 .padding(top = 9.dp, start = navGutter, end = navGutter, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.widthIn(min = 40.dp, max = backMaxWidth).height(40.dp).clip(CircleShape)
                     .background(Color.White.copy(alpha = .14f)).border(1.dp, Color.White.copy(alpha = .32f), CircleShape)
-                    .clickable(onClick = onBack).padding(horizontal = if (pinned) 12.dp else 9.dp),
+                    .style2TvFocus().clickable(onClick = onBack).padding(horizontal = if (pinned) 12.dp else 9.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Style2BackGlyph, "返回", tint = Color.White, modifier = Modifier.size(20.dp))
                     if (pinned && logoUrl.isNotBlank()) AsyncImage(model = rememberPicModel(TmdbApi.getImageUrl(logoPath, "w300")), contentDescription = state.title,
@@ -628,26 +689,27 @@ internal fun TmdbStyle2Page(
 }
 
 @Composable
-private fun Style2HeroActions(actions: List<Style2HeroAction>, playLabel: String, onPlay: () -> Unit, landscape: Boolean, margin: Dp) {
+private fun Style2HeroActions(actions: List<Style2HeroAction>, playLabel: String, onPlay: () -> Unit, landscape: Boolean, margin: Dp, playFocus: FocusRequester? = null) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = margin)) {
         val secondaryWidth = minOf((actions.size * 39).dp, (maxWidth - 100.dp).coerceAtLeast(40.dp))
         val playWidth = (maxWidth - secondaryWidth - 12.dp).coerceIn(88.dp, 180.dp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = if (landscape) Arrangement.Start else Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.width(playWidth).height(44.dp).clip(CircleShape).background(Color.White.copy(alpha = .125f))
-                .border(1.dp, Color.White.copy(alpha = .125f), CircleShape).clickable(onClick = onPlay),
+            // 播放钮聚焦实心白底深字（与普通详情 TvDetailPlayRow 同款），不再细描边透明底
+            var playFocused by remember { mutableStateOf(false) }
+            Row(Modifier.width(playWidth).height(44.dp).onFocusChanged { playFocused = it.hasFocus }
+                .clip(CircleShape).background(if (playFocused) Color.White else Color.White.copy(alpha = .125f))
+                .border(1.dp, if (playFocused) Color.White else Color.White.copy(alpha = .125f), CircleShape)
+                .then(if (playFocus != null) Modifier.focusRequester(playFocus) else Modifier).clickable(onClick = onPlay),
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Style2PlayGlyph, null, tint = Color.White.copy(alpha = .95f), modifier = Modifier.size(18.dp))
-                Text(playLabel, color = Color.White.copy(alpha = .95f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Icon(Style2PlayGlyph, null, tint = if (playFocused) Color(0xFF10141A) else Color.White.copy(alpha = .95f), modifier = Modifier.size(18.dp))
+                Text(playLabel, color = if (playFocused) Color(0xFF10141A) else Color.White.copy(alpha = .95f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
             if (actions.isNotEmpty()) {
                 Spacer(Modifier.width(12.dp))
                 Row(Modifier.width(secondaryWidth).height(44.dp).clip(CircleShape).background(Color.White.copy(alpha = .125f))
-                    .border(1.dp, Color.White.copy(alpha = .125f), CircleShape).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                    .border(1.dp, Color.White.copy(alpha = .125f), CircleShape).focusProperties { canFocus = false }.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                     actions.forEachIndexed { index, action ->
-                        Box(Modifier.width(39.dp).height(44.dp).clickable(onClick = action.onClick), Alignment.Center) {
-                            if (index > 0) Box(Modifier.align(Alignment.CenterStart).width(1.dp).height(17.dp).background(Color.White.copy(alpha = .11f)))
-                            Icon(action.icon, action.label, tint = Color.White.copy(alpha = .95f), modifier = Modifier.size(18.dp))
-                        }
+                        Style2HeroIconAction(action, showDivider = index > 0)
                     }
                 }
             }
@@ -655,10 +717,26 @@ private fun Style2HeroActions(actions: List<Style2HeroAction>, playLabel: String
     }
 }
 
+/** 播放钮旁图标钮：聚焦同理实心白底深图标，不再细描边 */
+@Composable
+private fun Style2HeroIconAction(action: Style2HeroAction, showDivider: Boolean) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        Modifier.width(39.dp).height(44.dp).onFocusChanged { focused = it.hasFocus }
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (focused) Color.White else Color.Transparent)
+            .clickable(onClick = action.onClick),
+        Alignment.Center,
+    ) {
+        if (showDivider && !focused) Box(Modifier.align(Alignment.CenterStart).width(1.dp).height(17.dp).background(Color.White.copy(alpha = .11f)))
+        Icon(action.icon, action.label, tint = if (focused) Color(0xFF10141A) else Color.White.copy(alpha = .95f), modifier = Modifier.size(18.dp))
+    }
+}
+
 @Composable
 private fun Style2NavButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = .14f))
-        .border(1.dp, Color.White.copy(alpha = .32f), CircleShape).clickable(onClick = onClick), Alignment.Center) {
+        .border(1.dp, Color.White.copy(alpha = .32f), CircleShape).style2TvFocus().clickable(onClick = onClick), Alignment.Center) {
         Icon(icon, label, tint = Color.White, modifier = Modifier.size(20.dp))
     }
 }
@@ -673,7 +751,7 @@ private fun style2CountryName(code: String): String = when (code) {
 
 @Composable
 private fun Style2Button(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    Row(Modifier.clip(CircleShape).background(Color.White.copy(alpha = .12f)).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.clip(CircleShape).background(Color.White.copy(alpha = .12f)).style2TvFocus().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = Color.White, modifier = Modifier.size(17.dp)); Text(label, color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
     }
 }
@@ -701,6 +779,11 @@ private fun Style2DetailBody(
 ) {
     val contentLimit = metrics.contentLimit
     val side = metrics.bodySidePadding
+    val density = LocalDensity.current
+    val sidePx = with(density) { side.roundToPx() }
+    val peopleRow = rememberLazyListState()
+    val trailerRow = rememberLazyListState()
+    val similarRow = rememberLazyListState()
     if (!isMovie) Style2SeasonEpisodes(state, preview, landscape, metrics, onSelectSeason, pickerKind, onPickerChange)
     val people = remember(media, state.credits, isMovie) { style2People(media, state, isMovie) }
     val guide = remember(parentalGuide) {
@@ -725,8 +808,12 @@ private fun Style2DetailBody(
     Column(Modifier.widthIn(max = contentLimit).fillMaxWidth()) {
         if (people.isNotEmpty()) {
             Style2BodyHeading("团队", side, top = if (landscape) 28.dp else 20.dp)
-            LazyRow(contentPadding = PaddingValues(start = side, end = side, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(people, key = { it.id }) { person -> Style2BodyPersonCard(person) { onOpenPerson(person.id) } }
+            LazyRow(state = peopleRow, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = side, end = side, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                itemsIndexed(people, key = { _, person -> person.id }) { index, person ->
+                    Box(Modifier.tvLazyRowFocusScroll(peopleRow, index, sidePx)) {
+                        Style2BodyPersonCard(person) { onOpenPerson(person.id) }
+                    }
+                }
             }
         }
         if (guide.isNotEmpty()) {
@@ -749,9 +836,11 @@ private fun Style2DetailBody(
             Style2BodyHeading("预告片", side, count = trailers.size)
             val fallback = style2JsonText(media, "backdrop_path") ?: state.images?.backdrops?.firstOrNull()?.filePath
                 ?: style2JsonText(media, "poster_path") ?: state.posterPath
-            LazyRow(contentPadding = PaddingValues(start = side, end = side, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(trailers, key = { it.videoId }) { trailer ->
-                    Style2BodyTrailerCard(trailer, fallback, if (landscape) (screenWidth * .26f).coerceIn(228.dp, 288.dp) else 254.dp) { onTrailer(trailer) }
+            LazyRow(state = trailerRow, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = side, end = side, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                itemsIndexed(trailers, key = { _, trailer -> trailer.videoId }) { index, trailer ->
+                    Box(Modifier.tvLazyRowFocusScroll(trailerRow, index, sidePx)) {
+                        Style2BodyTrailerCard(trailer, fallback, if (landscape) (screenWidth * .26f).coerceIn(228.dp, 288.dp) else 254.dp) { onTrailer(trailer) }
+                    }
                 }
             }
         }
@@ -763,10 +852,12 @@ private fun Style2DetailBody(
         studio?.let { Style2BodyStudioBrand(it, side) }
         if (similar.isNotEmpty()) {
             Style2BodyHeading("相似作品", side, top = if (studio == null) 28.dp else 8.dp)
-            LazyRow(contentPadding = PaddingValues(start = side, end = side, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(if (landscape) 20.dp else 16.dp)) {
-                items(similar, key = { it.id }) { item ->
-                    Style2BodySimilarCard(item, landscape, if (landscape) (screenWidth * .30f).coerceIn(260.dp, 360.dp) else 292.dp) {
-                        onOpenItem(item.id, item.mediaType?.let { it == "movie" } ?: isMovie)
+            LazyRow(state = similarRow, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = side, end = side, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(if (landscape) 20.dp else 16.dp)) {
+                itemsIndexed(similar, key = { _, item -> item.id }) { index, item ->
+                    Box(Modifier.tvLazyRowFocusScroll(similarRow, index, sidePx)) {
+                        Style2BodySimilarCard(item, landscape, if (landscape) (screenWidth * .30f).coerceIn(260.dp, 360.dp) else 292.dp) {
+                            onOpenItem(item.id, item.mediaType?.let { it == "movie" } ?: isMovie)
+                        }
                     }
                 }
             }
@@ -794,6 +885,8 @@ private fun Style2PickerMenu(request: Style2PickerRequest, hazeState: HazeState,
             (entry.secondary?.let { measurer.measure(it, textStyle.copy(fontSize = 11.5.sp), maxLines = 1).size.width } ?: 0)
     } ?: 0
     var menuHeight by remember(request) { mutableIntStateOf(with(density) { minOf(280.dp, (request.entries.size * 45).dp).roundToPx() }) }
+    val pickerFocus = remember(request) { FocusRequester() }
+    LaunchedEffect(request) { delay(80); runCatching { pickerFocus.requestFocus() } }
     val safeTop = contentInsets.getTop(density)
     val safeBottom = contentInsets.getBottom(density)
     val safeLeft = contentInsets.getLeft(density, layoutDirection)
@@ -814,24 +907,24 @@ private fun Style2PickerMenu(request: Style2PickerRequest, hazeState: HazeState,
         val below = request.anchor.bottom - pageOrigin.y + gap
         val above = request.anchor.top - pageOrigin.y - gap - menuHeight
         val y = (if (below + menuHeight <= bottomLimit) below else above).coerceIn(topLimit, (bottomLimit - menuHeight).coerceAtLeast(topLimit))
-        Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss))
+        Box(Modifier.fillMaxSize().focusProperties { canFocus = false }.clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss))
         val shape = RoundedCornerShape(20.dp)
         val nativeBlur = android.os.Build.VERSION.SDK_INT >= 31
         Column(Modifier.offset { IntOffset(x, y) }.width(width)
             .heightIn(max = minOf(280.dp, with(density) { (bottomLimit - topLimit).toDp() }))
             .onSizeChanged { menuHeight = it.height }.clip(shape)
-            .hazeBlur(input = HazeInput.Backdrop(hazeState), style = HazeBlurStyle {
+            .then(if (isTvUi()) Modifier else Modifier.hazeBlur(input = HazeInput.Backdrop(hazeState), style = HazeBlurStyle {
                 blurRadius(24.dp)
                 colorEffects(listOf(HazeColorEffect.tint(Color(0xFF1E262D).copy(alpha = .58f))))
-            }, performanceMode = HazePerformanceMode.Default)
-            .background(Color(0xFF1E262D).copy(alpha = if (nativeBlur) .18f else .9f))
+            }, performanceMode = HazePerformanceMode.Default))
+            .background(Color(0xFF1E262D).copy(alpha = if (!isTvUi() && nativeBlur) .18f else .9f)) // 流畅版 TV 菜单实心底
             .border(1.dp, Color.White.copy(alpha = .15f), shape)
-            .clickable(remember { MutableInteractionSource() }, indication = null) {}
-            .verticalScroll(rememberScrollState())) {
+            .focusProperties { canFocus = false }.clickable(remember { MutableInteractionSource() }, indication = null) {}
+            .focusProperties { canFocus = false }.verticalScroll(rememberScrollState())) {
             request.entries.forEachIndexed { index, entry ->
                 if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = .08f)))
-                Row(Modifier.fillMaxWidth().background(if (entry.selected) Color.White.copy(alpha = .08f) else Color.Transparent)
-                    .clickable(onClick = entry.onSelect).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().then(if (index == request.entries.indexOfFirst { it.selected }.coerceAtLeast(0)) Modifier.focusRequester(pickerFocus) else Modifier).background(if (entry.selected) Color.White.copy(alpha = .08f) else Color.Transparent)
+                    .style2TvFocus().clickable(onClick = entry.onSelect).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(entry.label, color = Color.White.copy(alpha = if (entry.selected) 1f else .75f), fontSize = 14.sp,
                         fontWeight = if (entry.selected) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = if (request.kind == "source") 2 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -894,7 +987,7 @@ private fun Style2SeasonEpisodes(
                     .onGloballyPositioned { coordinates ->
                         val bounds = coordinates.boundsInWindow()
                         seasonAnchor = IntRect(bounds.left.roundToInt(), bounds.top.roundToInt(), bounds.right.roundToInt(), bounds.bottom.roundToInt())
-                    }.clickable(enabled = seasons.size > 1) {
+                    }.style2TvFocus().clickable(enabled = seasons.size > 1) {
                         onPickerChange(if (pickerKind == "season") null else Style2PickerRequest("season", seasonAnchor, seasons.map { item ->
                             Style2PickerEntry(if (item.seasonNumber == 0) "特别篇" else "第 ${item.seasonNumber} 季",
                                 item.episodeCount?.let { "$it 集" }, item.seasonNumber == seasonNumber) {
@@ -915,7 +1008,7 @@ private fun Style2SeasonEpisodes(
                             val bounds = coordinates.boundsInWindow()
                             sourceAnchor = IntRect(bounds.left.roundToInt(), bounds.top.roundToInt(), bounds.right.roundToInt(), bounds.bottom.roundToInt())
                         }.clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = .1f))
-                        .clickable(enabled = canSwitch) {
+                        .style2TvFocus().clickable(enabled = canSwitch) {
                             onPickerChange(if (pickerKind == "source") null else Style2PickerRequest("source", sourceAnchor, playback.sources.mapIndexed { index, source ->
                                 Style2PickerEntry(source.flag.ifBlank { "线路${index + 1}" }, if (index == playback.sourceIndex) "✓" else null, index == playback.sourceIndex) {
                                     onPickerChange(null)
@@ -940,7 +1033,7 @@ private fun Style2SeasonEpisodes(
                     Text(if (first == last) first.toString() else "$first-$last", color = Color.White, fontSize = 14.sp,
                         modifier = Modifier.height(28.dp).clip(CircleShape)
                             .background(if (selectedIndex / 10 == range) Color.Black.copy(alpha = .32f) else Color.White.copy(alpha = .07f))
-                            .clickable { scope.launch { list.animateScrollToItem(start, centerOffset) } }.padding(horizontal = 12.dp, vertical = 4.dp))
+                            .style2TvFocus().clickable { scope.launch { list.animateScrollToItem(start, centerOffset) } }.padding(horizontal = 12.dp, vertical = 4.dp))
                 }
             }
             when {
@@ -956,12 +1049,14 @@ private fun Style2SeasonEpisodes(
                 else -> LazyRow(state = list, flingBehavior = rememberSnapFlingBehavior(list), modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     contentPadding = PaddingValues(start = side, end = side, top = 7.dp, bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     itemsIndexed(episodes, key = { i, ep -> "${ep.id}:${ep.episodeNumber}:$i" }) { index, ep ->
-                        Style2BodyEpisodeCard(ep, seasonNumber, cardWidth, selectedIndex == index,
-                            state.tv?.backdropPath ?: state.backdropPath,
-                            when (index) { 0 -> 0f; episodes.lastIndex -> 1f; else -> .5f }) {
-                            selectedIndex = index
-                            scope.launch { list.animateScrollToItem(index, centerOffset) }
-                            if (preview?.canPlay(ep) == true) ep.episodeNumber?.let(preview.play)
+                        // 焦点卡居中滚全：右侧被切的卡聚焦即整卡进视口，选中态（居中算）与焦点同卡
+                        Box(Modifier.tvLazyRowFocusScroll(list, index, with(density) { side.roundToPx() }, centerOffsetPx = centerOffset)) {
+                            Style2BodyEpisodeCard(ep, seasonNumber, cardWidth, selectedIndex == index,
+                                state.tv?.backdropPath ?: state.backdropPath) {
+                                selectedIndex = index
+                                scope.launch { list.animateScrollToItem(index, centerOffset) }
+                                if (preview?.canPlay(ep) == true) ep.episodeNumber?.let(preview.play)
+                            }
                         }
                     }
                 }
@@ -971,14 +1066,15 @@ private fun Style2SeasonEpisodes(
 }
 
 @Composable
-private fun Style2BodyEpisodeCard(ep: TmdbEpisodeDetail, season: Int, width: Dp, selected: Boolean, fallback: String?, transformOriginX: Float, onClick: () -> Unit) {
-    Column(Modifier.width(width).clickable(onClick = onClick)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).graphicsLayer {
-            scaleX = if (selected) 1.07f else 1f; scaleY = if (selected) 1.09f else 1f
-            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(transformOriginX, .5f)
-        }
-            .clip(RoundedCornerShape(if (selected) 11.dp else 10.dp)).background(Color.White.copy(alpha = .07f))
-            .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = .15f), RoundedCornerShape(if (selected) 11.dp else 10.dp))) {
+private fun Style2BodyEpisodeCard(ep: TmdbEpisodeDetail, season: Int, width: Dp, selected: Boolean, fallback: String?, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Column(Modifier.width(width).onFocusChanged { focused = it.hasFocus }.clickable(onClick = onClick)) {
+        // 焦点框只包剧照图，不包下方标题/简介；选中不再缩放+白边与焦点框叠双层错位，
+        // 选中白边只在未聚焦时显示（居中选中卡与焦点卡分离时仍能分辨），聚焦时只有一层框
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+            .tvImageFocusRing(RoundedCornerShape(10.dp), focused)
+            .clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = .07f))
+            .border(if (selected && !focused) 2.dp else 1.dp, if (selected && !focused) Color.White else Color.White.copy(alpha = .15f), RoundedCornerShape(10.dp))) {
             var failed by remember(ep.stillPath) { mutableStateOf(false) }
             val path = if (failed) fallback else ep.stillPath?.takeIf(String::isNotBlank) ?: fallback
             if (!path.isNullOrBlank()) AsyncImage(model = rememberPicModel(TmdbApi.getImageUrl(path, "w500")),
@@ -1001,8 +1097,11 @@ private fun Style2BodyEpisodeCard(ep: TmdbEpisodeDetail, season: Int, width: Dp,
 
 @Composable
 private fun Style2BodyPersonCard(person: Style2BodyPerson, onClick: () -> Unit) {
-    Column(Modifier.width(86.dp).clickable(onClick = onClick)) {
-        Box(Modifier.size(86.dp, 116.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = .08f))
+    var focused by remember { mutableStateOf(false) }
+    Column(Modifier.width(86.dp).onFocusChanged { focused = it.hasFocus }.clickable(onClick = onClick)) {
+        Box(Modifier.size(86.dp, 116.dp)
+            .tvImageFocusRing(RoundedCornerShape(12.dp), focused)
+            .clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = .08f))
             .border(1.dp, Color.White.copy(alpha = .06f), RoundedCornerShape(12.dp)), Alignment.Center) {
             Text(person.name.take(2), color = Color(0xFF8A99A8), fontSize = 20.sp)
             if (!person.profile.isNullOrBlank()) AsyncImage(model = rememberPicModel(TmdbApi.getImageUrl(person.profile, "w185")),
@@ -1038,7 +1137,8 @@ private fun Style2BodyTrailerCard(trailer: ImdbTrailer, fallback: String?, width
     var fallbackFailed by remember(fallback) { mutableStateOf(false) }
     val duration = trailer.durationSeconds?.takeIf { it > 0 }?.let { "${it / 60}:${(it % 60).toString().padStart(2, '0')}" } ?: "IMDb"
     Box(Modifier.width(width).aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = .08f))
-        .border(1.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(16.dp)).clickable(onClick = onClick)) {
+        .border(1.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(16.dp))
+        .tvFocusHighlight(RoundedCornerShape(16.dp), scaleAmount = 1f, outlineInset = 0.dp).clickable(onClick = onClick)) {
         if (!fallback.isNullOrBlank() && !fallbackFailed) AsyncImage(model = rememberPicModel(TmdbApi.getImageUrl(fallback, "w500")),
             contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onError = { fallbackFailed = true })
         if (thumbnail != null && !coverFailed) AsyncImage(model = rememberPicModel(thumbnail), contentDescription = trailer.title,
@@ -1087,8 +1187,10 @@ private fun Style2BodyStudioBrand(studio: Style2BodyStudio, side: Dp) {
 
 @Composable
 private fun Style2BodySimilarCard(item: TmdbItem, landscape: Boolean, width: Dp, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
     val art: @Composable () -> Unit = {
         Box((if (landscape) Modifier.fillMaxWidth().aspectRatio(16f / 9f) else Modifier.size(104.dp, 156.dp))
+            .tvImageFocusRing(RoundedCornerShape(12.dp), focused)
             .clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = .08f)).border(1.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(12.dp))) {
             AsyncImage(model = rememberPicModel(TmdbApi.getImageUrl(if (landscape) item.backdropPath ?: item.posterPath else item.posterPath, if (landscape) "w780" else "w342")),
                 contentDescription = item.displayTitle, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -1107,8 +1209,8 @@ private fun Style2BodySimilarCard(item: TmdbItem, landscape: Boolean, width: Dp,
             Text(item.overview?.takeIf(String::isNotBlank) ?: "点击查看该作品的完整 TMDB 详情、剧集与预告片。", color = Color.White.copy(alpha = .55f), fontSize = 12.sp, lineHeight = 18.24.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
         }
     }
-    if (landscape) Column(Modifier.width(width).clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(10.dp)) { art(); info(Modifier.fillMaxWidth()) }
-    else Row(Modifier.width(width).clickable(onClick = onClick), horizontalArrangement = Arrangement.spacedBy(14.dp)) { art(); info(Modifier.weight(1f).padding(vertical = 2.dp)) }
+    if (landscape) Column(Modifier.width(width).onFocusChanged { focused = it.hasFocus }.clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(10.dp)) { art(); info(Modifier.fillMaxWidth()) }
+    else Row(Modifier.width(width).onFocusChanged { focused = it.hasFocus }.clickable(onClick = onClick), horizontalArrangement = Arrangement.spacedBy(14.dp)) { art(); info(Modifier.weight(1f).padding(vertical = 2.dp)) }
 }
 
 private fun style2JsonText(item: JSONObject?, key: String): String? = item?.takeUnless { it.isNull(key) }?.optString(key)?.trim()?.takeIf { it.isNotBlank() }

@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
 import androidx.compose.foundation.background
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -79,7 +80,7 @@ fun ApiPickerDialog(
                         color = scheme.onSurface,
                     )
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = onManage) {
+                    IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), onClick = onManage) {
                         Icon(
                             Icons.Rounded.Settings,
                             contentDescription = "接口管理",
@@ -111,7 +112,7 @@ fun ApiPickerDialog(
                             color = scheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(8.dp))
-                        TextButton(onClick = onManage) {
+                        TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = onManage) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("添加接口")

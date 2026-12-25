@@ -1,6 +1,12 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -38,7 +44,10 @@ fun EpisodeRuleSettingScreen(onBack: () -> Unit) {
         rules = updated
     }
 
+    val rootFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(200); runCatching { rootFocus.requestFocus() } }
     SettingsPage(
+        modifier = Modifier.focusRequester(rootFocus).focusGroup(),
         title = "集号匹配规则",
         onBack = onBack,
         intro = "从集名里认出这是第几集，弹幕匹配和 TMDB 每集信息都靠它。自定义规则排最前，命中就用；没命中再走预制规则，最后还有一步自动清洗兜底。",
@@ -65,7 +74,7 @@ fun EpisodeRuleSettingScreen(onBack: () -> Unit) {
                     divider = index > 0,
                     onClick = { editing = rule; editorOpen = true },
                     trailing = {
-                        IconButton(onClick = { save(rules.filterNot { it.id == rule.id }) }) {
+                        IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), onClick = { save(rules.filterNot { it.id == rule.id }) }) {
                             Icon(Icons.Rounded.Delete, contentDescription = "删除 ${rule.name}")
                         }
                     },
@@ -137,9 +146,9 @@ fun EpisodeRuleSettingScreen(onBack: () -> Unit) {
                     }
                 }
             },
-            dismissButton = { TextButton(onClick = { editorOpen = false }) { Text("取消") } },
+            dismissButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { editorOpen = false }) { Text("取消") } },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = {
                     val label = name.trim().ifBlank { "自定义规则" }
                     val text = pattern.trim()
                     val invalid = EpisodeRules.errorOf(text)

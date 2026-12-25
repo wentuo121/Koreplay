@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import com.github.tvbox.osc.mobile.ui.adaptive.adaptivePage
 import android.Manifest
 import android.app.Activity
@@ -431,7 +433,7 @@ fun ApiConfigScreen(
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                             runCatching {
                                 storageSettingsLauncher.launch(
@@ -455,7 +457,7 @@ fun ApiConfigScreen(
                     }) { Text("去授权") }
                 },
                 dismissButton = {
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = {
                         showScriptStoragePermission = false
                         pendingScriptSyncCallback = null
                     }) { Text("取消") }
@@ -473,7 +475,7 @@ fun ApiConfigScreen(
             title = { Text("删除接口", color = scheme.onSurface) },
             text = { Text("确定要删除接口\"${line.name}\"吗？", color = scheme.onSurfaceVariant) },
             confirmButton = {
-                TextButton(
+                TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), 
                     onClick = {
                         deleting = null
                         vm.remove(line, activity) {
@@ -486,7 +488,7 @@ fun ApiConfigScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleting = null }) { Text("取消") }
+                TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { deleting = null }) { Text("取消") }
             },
         )
         }
@@ -558,7 +560,7 @@ fun ApiConfigScreen(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(
+                    TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), 
                         onClick = {
                             cacheSettings = null
                             clearingCache = line
@@ -590,7 +592,7 @@ fun ApiConfigScreen(
             onDismissRequest = { clearingCache = null },
             title = { Text("清空 Node.js 缓存？") },
             text = { Text("将删除当前接口缓存目录内的全部文件，包括接口自行保存的 JSON 数据。此操作不可恢复。") },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = {
                 clearingCache = null
                 vm.clearNodeCache(line, activity, onFailed = {
                     Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
@@ -598,7 +600,7 @@ fun ApiConfigScreen(
                     Toast.makeText(context, "已清空当前接口缓存", Toast.LENGTH_SHORT).show()
                 }
             }) { Text("清空", color = scheme.error) } },
-            dismissButton = { TextButton(onClick = { clearingCache = null }) { Text("取消") } },
+            dismissButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { clearingCache = null }) { Text("取消") } },
         )
         }
     }
@@ -633,7 +635,7 @@ fun ApiConfigScreen(
                     }
                 },
                 confirmButton = {
-                    TextButton(
+                    TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), 
                         onClick = {
                             val target = lines.firstOrNull { it.url == (failedUrl ?: activeUrl) }
                             failMessage = null
@@ -649,7 +651,7 @@ fun ApiConfigScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = {
                         failMessage = null
                         vm.refresh()
                     }) { Text("关闭") }
@@ -731,7 +733,7 @@ private fun ApiConfigCard(
             }
             Box(Modifier.padding(horizontal = 4.dp)) { dragHandle() }
             Box {
-                IconButton(onClick = { menu = true }) {
+                IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), onClick = { menu = true }) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作", tint = scheme.onSurfaceVariant)
                 }
                 BaseThemeOverlay {
@@ -864,7 +866,7 @@ private fun CustomSourcesManagerDialog(
                             }
                         }
                         Spacer(Modifier.weight(1f))
-                        IconButton(
+                        IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), 
                             onClick = {
                                 onRefresh(true) { records = LocalScriptSourceStore.records() }
                             },
@@ -916,14 +918,13 @@ private fun CustomSourcesManagerDialog(
                                 onDelete = { deleting = record },
                                 dragging = dragging,
                                 modifier = Modifier
-                                    .then(if (!dragging) Modifier.animateItem() else Modifier)
+                                    .then(if (!dragging && !isTvUi()) Modifier.animateItem() else Modifier) // 流畅版 TV 关列表位移动画
                                     .zIndex(if (dragging) 1f else 0f)
                                     .graphicsLayer {
                                         if (dragging) {
                                             translationY = reorderState.dragOffsetY
                                             scaleX = 1.02f
                                             scaleY = 1.02f
-                                            shadowElevation = 10f
                                         }
                                     },
                                 dragModifier = Modifier.reorderDragHandle(reorderState, record.id),
@@ -975,7 +976,7 @@ private fun CustomSourcesManagerDialog(
                 title = { Text("删除自定义站源", color = scheme.onSurface) },
                 text = { Text("确定删除“${record.name}”吗？", color = scheme.onSurfaceVariant) },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = {
                         onDelete(record) { ok ->
                             deleting = null
                             if (ok) {
@@ -985,7 +986,7 @@ private fun CustomSourcesManagerDialog(
                         }
                     }) { Text("删除", color = scheme.error) }
                 },
-                dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
+                dismissButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { deleting = null }) { Text("取消") } },
             )
         }
     }
@@ -1012,7 +1013,7 @@ private fun CustomSourceRow(
         color = if (dragging) scheme.surfaceContainerHighest else scheme.surfaceContainer,
         shape = RoundedCornerShape(14.dp),
         modifier = modifier.then(
-            if (dragging) Modifier.border(1.5.dp, scheme.primary.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+            if (dragging) Modifier.border(1.5.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
             else Modifier,
         ),
     ) {

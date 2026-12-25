@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +63,9 @@ internal fun PlayerSettingsPanel(
     visible: Boolean = true,
 ) {
     var page by remember { mutableStateOf(SettingsPage.Root) }
+    // 子页返回根页落回下钻的那一行，不重置第一行
+    var lastPage by remember { mutableStateOf(SettingsPage.Root) }
+    LaunchedEffect(page) { if (page != SettingsPage.Root) lastPage = page }
     val back: (() -> Unit)? = if (page == SettingsPage.Root) null else ({ page = SettingsPage.Root })
 
     // 子页下钻：与页面推入同一规范的方向性滑动
@@ -92,21 +96,21 @@ internal fun PlayerSettingsPanel(
             onDismiss = onDismiss,
         ) {
             PanelRow(
-                title = "定时关闭",
+                title = "定时关闭", initialFocus = lastPage == SettingsPage.Sleep,
                 detail = if (session.sleepMinutes > 0) "${session.sleepMinutes} 分钟" else "未开启",
                 icon = Icons.Rounded.HourglassTop,
             ) { page = SettingsPage.Sleep }
             PanelDivider()
-            PanelRow("播放地址", icon = Icons.Rounded.Link) { page = SettingsPage.Url }
+            PanelRow("播放地址", initialFocus = lastPage == SettingsPage.Url, icon = Icons.Rounded.Link) { page = SettingsPage.Url }
             PanelDivider()
             PanelRow(
-                title = "播放内核",
+                title = "播放内核", initialFocus = lastPage == SettingsPage.Engine,
                 detail = if (session.engine == 1) "IJK" else "EXO",
                 icon = Icons.Rounded.SmartDisplay,
             ) { page = SettingsPage.Engine }
             PanelDivider()
             PanelRow(
-                title = "控件样式",
+                title = "控件样式", initialFocus = lastPage == SettingsPage.Style,
                 detail = if (PlaybackPrefs.cinema) "影院" else "经典",
                 icon = Icons.Rounded.Palette,
             ) { page = SettingsPage.Style }
@@ -127,7 +131,7 @@ internal fun PlayerSettingsPanel(
                 PanelChip("后台播放", session.backgroundPlayback) { session.toggleBackgroundPlayback() }
             }
 
-            PanelRow("播放顺序", detail = session.repeat.label, icon = Icons.Rounded.Repeat) {
+            PanelRow("播放顺序", initialFocus = lastPage == SettingsPage.Repeat, detail = session.repeat.label, icon = Icons.Rounded.Repeat) {
                 page = SettingsPage.Repeat
             }
             PanelDivider()
@@ -142,7 +146,7 @@ internal fun PlayerSettingsPanel(
             }
             PanelDivider()
             PanelRow(
-                title = "跳过片头片尾",
+                title = "跳过片头片尾", initialFocus = lastPage == SettingsPage.Skip,
                 detail = when {
                     session.skipIntro > 0 && session.skipOutro > 0 -> "${session.skipIntro}s / ${session.skipOutro}s"
                     session.skipIntro > 0 -> "${session.skipIntro}s"
@@ -152,7 +156,7 @@ internal fun PlayerSettingsPanel(
                 icon = Icons.Rounded.SkipNext,
             ) { page = SettingsPage.Skip }
             PanelDivider()
-            PanelRow("长按倍速", detail = "${session.longPressSpeed}x", icon = Icons.Rounded.Speed) {
+            PanelRow("长按倍速", initialFocus = lastPage == SettingsPage.LongPressSpeed, detail = "${session.longPressSpeed}x", icon = Icons.Rounded.Speed) {
                 page = SettingsPage.LongPressSpeed
             }
 
@@ -174,7 +178,7 @@ internal fun PlayerSettingsPanel(
             }
 
             PanelRow(
-                title = "迷你进度条展示",
+                title = "迷你进度条展示", initialFocus = lastPage == SettingsPage.BottomProgress,
                 detail = when (session.bottomProgress) {
                     1 -> "仅全屏时隐藏"
                     2 -> "总是隐藏"
@@ -207,7 +211,7 @@ internal fun PlayerSettingsPanel(
                 onOpen(PlayerSheet.Subtitle)
             }
             PanelDivider()
-            PanelRow("播放信息", icon = Icons.Rounded.Info) { page = SettingsPage.PlayerInfo }
+            PanelRow("播放信息", initialFocus = lastPage == SettingsPage.PlayerInfo, icon = Icons.Rounded.Info) { page = SettingsPage.PlayerInfo }
             if (session.engine == 2) {
                 PanelDivider()
                 PanelRow("播放与解码") { onDismiss(); onOpen(PlayerSheet.Engine) }
@@ -312,7 +316,7 @@ internal fun PlayerSettingsPanel(
         }
 
         SettingsPage.Engine -> PlayerPanel("播放内核", maxPanelHeight = maxPanelHeight, anchorTop = anchorTop, visible = visible, onBack = back, onDismiss = onDismiss) {
-            val engines = listOf(2 to "EXO 播放器", 1 to "IJK 播放器")
+            val engines = listOf(2 to "EXO 播放器")
             engines.forEachIndexed { index, (type, label) ->
                 PanelRow(title = label, selected = session.engine == type) {
                     // 换内核会从当前进度重新起播

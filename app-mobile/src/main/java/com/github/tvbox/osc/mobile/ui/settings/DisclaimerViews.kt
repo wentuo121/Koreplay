@@ -131,6 +131,7 @@ internal fun DisclaimerDialog(onDismiss: () -> Unit) {
         dismissText = null,
         onConfirm = onDismiss,
         onDismiss = onDismiss,
+        readableContent = true,
     ) {
         DisclaimerClauseList()
     }

@@ -1,6 +1,8 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -103,6 +105,16 @@ internal fun NavRange(
             onValueChangeFinished = { ThemeState.persistNavigation() },
             valueRange = range,
             modifier = Modifier.semantics { contentDescription = title }
+                .settingsSliderKeys { dir ->
+                    // 到界不消费：左键到界由 settingsSliderKeys 逃逸回左栏，右键到界逃逸到右邻
+                    if ((dir < 0 && value <= range.start) || (dir > 0 && value >= range.endInclusive)) false
+                    else {
+                        val step = (range.endInclusive - range.start) / 20f
+                        onChange((value + dir * step).coerceIn(range))
+                        ThemeState.persistNavigation()
+                        true
+                    }
+                }
                 .testTag(when (title) {
                     "折射强度" -> "navGlass-refraction"
                     "通透度" -> "navGlass-transmission"
@@ -148,8 +160,8 @@ internal fun NavRange(
                         modifier = Modifier.fillMaxWidth().testTag("navNumericInput"),
                     )
                 },
-                confirmButton = { TextButton(onClick = { submit() }) { Text("应用") } },
-                dismissButton = { TextButton(onClick = { editing = false }) { Text("取消") } },
+                confirmButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { submit() }) { Text("应用") } },
+                dismissButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { editing = false }) { Text("取消") } },
             )
         }
     }

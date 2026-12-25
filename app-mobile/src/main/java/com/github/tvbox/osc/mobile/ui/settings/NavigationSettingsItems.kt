@@ -1,5 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -120,7 +122,7 @@ internal fun NavigationItemsPanel(c: NavigationConfig, items: List<NavigationIte
         }
         if (ordered.isEmpty()) NavEmpty("暂无可配置的导航项目")
     }
-    NavSection("启动页面", subtitle = "指定的页面不可用时回到首页；“跟随原设置”继续使用已有的插件启动偏好。") {
+    NavSection("启动页面", subtitle = "指定的页面不可用时回到首页；“跟随原设置”继续使用已有的启动偏好。") {
         val choices = listOf("" to "跟随原设置", "last" to "上次主页面") +
             ordered.filter { it.available && it.action == null && it.isVisibleIn(c) }.map {
                 it.key to (c.itemOverrides[it.key]?.label?.takeIf(String::isNotBlank) ?: it.label)
@@ -128,7 +130,7 @@ internal fun NavigationItemsPanel(c: NavigationConfig, items: List<NavigationIte
         NavChoices("打开应用时进入", choices, c.startupKey, { v -> changeNav { it.copy(startupKey = v) } })
     }
     val missing = (c.order + c.hidden + c.overflow + c.optionalItems + c.itemOverrides.keys).distinct().count { saved -> items.none { it.key == saved } }
-    if (missing > 0) NavNotice("另外保留了 $missing 个暂未安装入口的配置，重新安装相应插件后可继续使用。")
+    if (missing > 0) NavNotice("另外保留了 $missing 个当前不可用入口的配置，功能恢复后可继续使用。")
     editing?.let { item ->
         EditNavigationItem(
             item = item,
@@ -429,12 +431,12 @@ private fun EditNavigationItem(
                 }
             },
             confirmButton = {
-                TextButton(enabled = !busy, onClick = { NavIconHistory.record(icon)
+                TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), enabled = !busy, onClick = { NavIconHistory.record(icon)
                     onSave(NavItemOverride(name.trim(), icon), where) }) {
                     Text("保存", color = settingsAccent())
                 }
             },
-            dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+            dismissButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = onDismiss) { Text("取消") } },
         )
     }
 }
@@ -499,9 +501,10 @@ private fun RecentIconTile(ref: String, selected: Boolean, onClick: () -> Unit, 
         Modifier
             .size(40.dp)
             .testTag("navRecentIcon")
+            .tvFocusHighlight(shape, scaleAmount = 1f)
             .clip(shape)
-            .background(if (selected) accent.copy(alpha = .14f) else settingsIdleFill())
-            .border(1.dp, if (selected) accent else Color.Transparent, shape)
+            .background(if (selected) Color.White.copy(alpha = .12f) else settingsIdleFill())
+            .border(1.dp, if (selected) Color.White.copy(alpha = .35f) else Color.Transparent, shape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -527,14 +530,15 @@ private fun IconActionChip(label: String, selected: Boolean, enabled: Boolean = 
         fontSize = 13.sp,
         color = when {
             !enabled -> scheme.onSurfaceVariant.copy(alpha = .4f)
-            selected -> accent
+            selected -> Color.White
             else -> scheme.onSurfaceVariant
         },
         maxLines = 1,
         modifier = Modifier
+            .tvFocusHighlight(shape, scaleAmount = 1f)
             .clip(shape)
-            .background(if (selected) accent.copy(alpha = .12f) else settingsIdleFill())
-            .border(1.dp, if (selected) accent.copy(alpha = .4f) else Color.Transparent, shape)
+            .background(if (selected) Color.White.copy(alpha = .12f) else settingsIdleFill())
+            .border(1.dp, if (selected) Color.White.copy(alpha = .35f) else Color.Transparent, shape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     )
@@ -556,16 +560,17 @@ private fun IconGrid(pool: List<NavigationItem>, selected: String, onSelect: (St
                         Modifier
                             .weight(1f)
                             .height(40.dp)
+                            .tvFocusHighlight(shape, scaleAmount = 1f)
                             .clip(shape)
-                            .background(if (on) accent.copy(alpha = .14f) else settingsIdleFill())
-                            .border(1.dp, if (on) accent else Color.Transparent, shape)
+                            .background(if (on) Color.White.copy(alpha = .12f) else settingsIdleFill())
+                            .border(1.dp, if (on) Color.White.copy(alpha = .35f) else Color.Transparent, shape)
                             .clickable { onSelect(ref) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             entry.icon,
                             contentDescription = entry.label,
-                            tint = if (on) accent else scheme.onSurfaceVariant,
+                            tint = if (on) Color.White else scheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
                     }

@@ -1,6 +1,8 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
 import androidx.activity.compose.BackHandler
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.tvLazyRowFocusScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -114,6 +118,8 @@ internal fun TmdbStyle2Gallery(
     var selectedTab by remember(mediaId) { mutableStateOf(GalleryTab.Backdrops) }
     var lightbox by remember(mediaId) { mutableStateOf<GalleryLightbox?>(null) }
     val currentItems = images[selectedTab].orEmpty()
+    // 按 tab 重置横排滚动位（旧无 state 时切 tab 自动回左）
+    val galleryRow = remember(selectedTab) { LazyListState() }
 
     LaunchedEffect(lightbox != null) { onOverlayChange(lightbox != null) }
     DisposableEffect(Unit) { onDispose { onOverlayChange(false) } }
@@ -159,7 +165,7 @@ internal fun TmdbStyle2Gallery(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(if (selected) Color.White.copy(alpha = .18f) else Color.Transparent)
-                            .clickable { selectedTab = tab }
+                            .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { selectedTab = tab }
                             .padding(horizontal = 14.dp, vertical = 4.dp),
                     )
                 }
@@ -174,7 +180,10 @@ internal fun TmdbStyle2Gallery(
                 Text("暂无此类相册资源", color = Color.White.copy(alpha = .45f), fontSize = 13.sp)
             }
         } else {
+            val sidePx = with(LocalDensity.current) { side.roundToPx() }
             LazyRow(
+                state = galleryRow,
+                modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = side, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -183,6 +192,7 @@ internal fun TmdbStyle2Gallery(
                     key = { index, item -> item.filePath ?: "$index" },
                 ) { index, item ->
                     val path = item.filePath ?: return@itemsIndexed
+                    Box(Modifier.tvLazyRowFocusScroll(galleryRow, index, sidePx)) {
                     GalleryCard(
                         tab = selectedTab,
                         path = path,
@@ -192,6 +202,7 @@ internal fun TmdbStyle2Gallery(
                             lightbox = GalleryLightbox(selectedTab, paths, selectedIndex)
                         },
                     )
+                    }
                 }
             }
         }
@@ -227,7 +238,7 @@ private fun GalleryCard(tab: GalleryTab, path: String, onClick: () -> Unit) {
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color.White.copy(alpha = .07f))
-                .clickable(onClick = onClick),
+                .tvFocusHighlight(RoundedCornerShape(14.dp), scaleAmount = 1f, outlineInset = 0.dp).clickable(onClick = onClick),
         )
 
         GalleryTab.Posters -> AsyncImage(
@@ -239,7 +250,7 @@ private fun GalleryCard(tab: GalleryTab, path: String, onClick: () -> Unit) {
                 .aspectRatio(2f / 3f)
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color.White.copy(alpha = .07f))
-                .clickable(onClick = onClick),
+                .tvFocusHighlight(RoundedCornerShape(14.dp), scaleAmount = 1f, outlineInset = 0.dp).clickable(onClick = onClick),
         )
 
         GalleryTab.Logos -> Box(
@@ -248,7 +259,7 @@ private fun GalleryCard(tab: GalleryTab, path: String, onClick: () -> Unit) {
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color.White.copy(alpha = .07f))
                 .border(1.dp, Color.White.copy(alpha = .07f), RoundedCornerShape(14.dp))
-                .clickable(onClick = onClick)
+                .tvFocusHighlight(RoundedCornerShape(14.dp), scaleAmount = 1f, outlineInset = 0.dp).clickable(onClick = onClick)
                 .padding(16.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -387,7 +398,7 @@ private fun TmdbStyle2GalleryLightbox(
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = .15f))
                         .border(BorderStroke(1.dp, Color.White.copy(alpha = .20f)), CircleShape)
-                        .clickable {
+                        .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable {
                             if (isLogo) {
                                 onToggleLogoLock(path, !logoLocked)
                             } else {
@@ -406,7 +417,7 @@ private fun TmdbStyle2GalleryLightbox(
                     .size(40.dp)
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = .15f))
-                    .clickable(onClick = onDismiss),
+                    .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onDismiss),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(20.dp))
@@ -424,7 +435,7 @@ private fun GalleryLightboxButton(label: String, onClick: () -> Unit) {
         modifier = Modifier
             .clip(CircleShape)
             .background(Color.White.copy(alpha = .10f))
-            .clickable(onClick = onClick)
+            .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     )
 }

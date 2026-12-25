@@ -8,8 +8,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,6 +34,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
@@ -53,20 +61,30 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -77,6 +95,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.ui.adaptive.horizontalSafePadding
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import com.github.tvbox.osc.mobile.ui.adaptive.readableWidth
 import com.github.tvbox.osc.mobile.ui.theme.LocalThemeConfig
 import com.github.tvbox.osc.mobile.ui.wallpaper.LocalWallpaperBaseScheme
@@ -116,10 +136,42 @@ object SettingsTint {
 @Composable
 fun settingsOnWallpaper(): Boolean = LocalWallpaperBaseScheme.current != null
 
+/**
+ * 设置子页嵌进 TV 设置右栏时为 true：隐返回钮、强制单列、关自动抢焦。
+ * 右栏只有屏宽约 58%，宽屏判定看整窗会误判，所以 embedded 时一律按窄版式排。
+ */
+val LocalSettingsEmbedded = androidx.compose.runtime.compositionLocalOf { false }
+
+/**
+ * TV 设置右栏内滑杆左键到界时回左栏的回调（TvSettingsHome 提供，返回是否已落焦左栏）。
+ * 整页使用滑杆时为 null，settingsSliderKeys 改走几何逃逸（步进器左邻的减号钮等）。
+ */
+val LocalSettingsExitLeft = androidx.compose.runtime.compositionLocalOf<(() -> Boolean)?> { null }
+
 /** 选中态/文字按钮的强调色：壁纸上强调色可能和壁纸撞色，改用壁纸文字色 */
 @Composable
 fun settingsAccent(): Color =
     if (settingsOnWallpaper()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary
+
+/**
+ * TV 焦点框（与 tvFocusHighlight 同款白框+轻放大），给 Material 按钮/输入框用：
+ * 它们的焦点在子节点上，tvFocusHighlight 的 isFocused 不触发，改由 interactionSource 的焦点态驱动。
+ */
+internal fun Modifier.settingsFocusRing(focused: Boolean, cornerDp: Float): Modifier =
+    graphicsLayer {
+        val scale = if (focused) 1.02f else 1f
+        scaleX = scale
+        scaleY = scale
+    }.drawWithContent {
+        drawContent()
+        if (focused) {
+                        drawRoundRect(
+                color = Color.White,
+                cornerRadius = CornerRadius(cornerDp.dp.toPx(), cornerDp.dp.toPx()),
+                style = Stroke(width = 2.5.dp.toPx()),
+            )
+        }
+    }
 
 /** 壁纸上靠描边分层；实底和弹窗里不描边（与设置主页一致） */
 @Composable
@@ -141,21 +193,30 @@ fun SettingsTopBar(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
+    val embedded = LocalSettingsEmbedded.current
     Row(
         Modifier
             .fillMaxWidth()
-            .statusBarsPadding()
-            .height(56.dp)
-            .padding(start = 4.dp, end = 8.dp),
+            .then(if (embedded) Modifier else Modifier.statusBarsPadding())
+            .height(if (embedded) 48.dp else 56.dp)
+            .padding(start = if (embedded) 2.dp else 4.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = scheme.onSurface)
+        if (!embedded) {
+            val backInteraction = remember { MutableInteractionSource() }
+            val backFocused by backInteraction.collectIsFocusedAsState()
+            IconButton(
+                onClick = onBack,
+                interactionSource = backInteraction,
+                modifier = Modifier.settingsFocusRing(backFocused, 999f),
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = scheme.onSurface)
+            }
         }
         Text(
             title,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = if (embedded) 22.sp else 18.sp,
+            fontWeight = if (embedded) FontWeight.Bold else FontWeight.SemiBold,
             color = scheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -169,7 +230,10 @@ fun SettingsTopBar(
 @Composable
 fun SettingsTopAction(label: String, onClick: () -> Unit, enabled: Boolean = true, danger: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
-    TextButton(onClick = onClick, enabled = enabled) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    TextButton(onClick = onClick, enabled = enabled, interactionSource = interaction,
+        modifier = Modifier.settingsFocusRing(focused, 999f)) {
         Text(
             label,
             fontSize = 14.sp,
@@ -186,7 +250,10 @@ fun SettingsTopAction(label: String, onClick: () -> Unit, enabled: Boolean = tru
 /** 顶栏右侧的图标操作 */
 @Composable
 fun SettingsTopIcon(icon: ImageVector, description: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    IconButton(onClick = onClick, interactionSource = interaction,
+        modifier = Modifier.settingsFocusRing(focused, 999f)) {
         Icon(icon, contentDescription = description, tint = MaterialTheme.colorScheme.onSurface)
     }
 }
@@ -199,6 +266,7 @@ internal val SettingsWideWidth = 1200.dp
  */
 @Composable
 internal fun settingsWide(): Boolean {
+    if (LocalSettingsEmbedded.current) return false
     val layout = windowLayout()
     return layout.widthDp >= 840 && (layout.landscape || layout.widthDp >= 960)
 }
@@ -229,8 +297,9 @@ fun SettingsPage(
     val wide = settingsWide()
     val maxWidth = if (wide) SettingsWideWidth else ReadableWidth
     // 有底部按钮时键盘高度由底部栏让出来，内容区再垫一次会把滚动区挤成 0
-    val insets = if (bottomBar == null) Modifier.navigationBarsPadding().imePadding() else Modifier
-    Column(modifier.fillMaxSize().horizontalSafePadding()) {
+    val insets = if (LocalSettingsEmbedded.current) Modifier.imePadding() else if (bottomBar == null) Modifier.navigationBarsPadding().imePadding() else Modifier
+    val embedded = LocalSettingsEmbedded.current
+    Column(modifier.fillMaxSize().then(if (embedded) Modifier else Modifier.horizontalSafePadding())) {
         SettingsTopBar(title = title, onBack = onBack, actions = actions)
         when {
             wide && aside != null -> Row(
@@ -245,7 +314,7 @@ fun SettingsPage(
                         .weight(0.44f)
                         .fillMaxHeight()
                         .then(insets)
-                        .verticalScroll(rememberScrollState())
+                        .focusProperties { canFocus = false }.verticalScroll(rememberScrollState())
                         .padding(top = 4.dp, bottom = 28.dp),
                     content = aside,
                 )
@@ -254,7 +323,7 @@ fun SettingsPage(
                         .weight(0.56f)
                         .fillMaxHeight()
                         .then(insets)
-                        .verticalScroll(rememberScrollState())
+                        .focusProperties { canFocus = false }.verticalScroll(rememberScrollState())
                         .padding(bottom = 28.dp),
                 ) {
                     if (intro != null) SettingsIntro(intro)
@@ -265,7 +334,7 @@ fun SettingsPage(
                 Modifier
                     .weight(1f)
                     .then(insets)
-                    .verticalScroll(rememberScrollState())
+                    .focusProperties { canFocus = false }.verticalScroll(rememberScrollState())
                     .readableWidth(maxWidth)
                     .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             ) {
@@ -277,9 +346,9 @@ fun SettingsPage(
                 Modifier
                     .weight(1f)
                     .then(insets)
-                    .verticalScroll(rememberScrollState())
+                    .focusProperties { canFocus = false }.verticalScroll(rememberScrollState())
                     .readableWidth(maxWidth)
-                    .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+                    .padding(start = if (embedded) 2.dp else 16.dp, end = if (embedded) 2.dp else 16.dp, bottom = if (embedded) 16.dp else 28.dp),
             ) {
                 if (intro != null) SettingsIntro(intro)
                 if (aside != null) aside()
@@ -289,10 +358,10 @@ fun SettingsPage(
         if (bottomBar != null) {
             Box(
                 Modifier
-                    .navigationBarsPadding()
+                    .then(if (embedded) Modifier else Modifier.navigationBarsPadding())
                     .imePadding()
                     .readableWidth(if (wide) 720.dp else ReadableWidth)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = if (embedded) 2.dp else 16.dp, vertical = 12.dp),
             ) { bottomBar() }
         }
     }
@@ -385,6 +454,7 @@ fun SettingsGroupTitle(
                 fontWeight = FontWeight.Medium,
                 color = settingsAccent(),
                 modifier = Modifier
+                    .tvFocusHighlight(RoundedCornerShape(8.dp), scaleAmount = 1f)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onAction)
                     .padding(horizontal = 8.dp, vertical = 2.dp),
@@ -423,18 +493,24 @@ fun SettingsSurface(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val accent = settingsAccent()
+    val surfaceInteraction = remember { MutableInteractionSource() }
+    val surfaceFocused by surfaceInteraction.collectIsFocusedAsState()
+    // 焦点统一白框：整卡可点看自身焦点，卡内行可点（直播配置卡）看子焦点；
+    // selected/使用中不再画青框冒充焦点，只靠底色略亮 + 卡内小标记
+    var hasChildFocus by remember { mutableStateOf(false) }
+    val showFocus = surfaceFocused || hasChildFocus
     Column(
         modifier
             .fillMaxWidth()
+            .onFocusChanged { hasChildFocus = it.hasFocus }
             .clip(GroupShape)
-            .background(scheme.surfaceContainer)
+            .background(if (selected) scheme.surfaceContainerHigh else scheme.surfaceContainer)
             .border(
-                if (selected) 1.5.dp else 1.dp,
-                if (selected) accent else settingsBorder(),
+                if (showFocus) 2.5.dp else 1.dp,
+                if (showFocus) Color.White else settingsBorder(),
                 GroupShape,
             )
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+            .then(if (onClick != null) Modifier.clickable(interactionSource = surfaceInteraction, indication = null, onClick = onClick) else Modifier),
         content = content,
     )
 }
@@ -533,13 +609,32 @@ fun SettingsRow(
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
-    // 值不能让标题没地方：窄屏按比例收，宽屏维持 180dp
-    // 横屏时行宽受限于 720dp 阅读宽度，按行宽而不是屏宽算右侧值的宽度
-    val valueMaxWidth = (minOf(LocalConfiguration.current.screenWidthDp, 720) * 0.32f).dp.coerceIn(96.dp, 180.dp)
+    var rowFocused by remember { mutableStateOf(false) }
+    val focusedFill = rowFocused && onClick != null && enabled
     Row(
         modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
+            .onFocusChanged { rowFocused = it.hasFocus }
+            .then(
+                if (focusedFill) {
+                    Modifier.background(
+                        Brush.horizontalGradient(listOf(Color.White, Color.White)),
+                        RoundedCornerShape(12.dp),
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .then(
+                if (onClick != null) {
+                    // 描边内缩 2dp 且不放大：整行在分组容器里不被圆角裁掉上下边
+                    Modifier
+                        .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp)
+                        .clickable(enabled = enabled, onClick = onClick)
+                } else {
+                    Modifier
+                },
+            )
             .padding(start = if (icon != null) 14.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -553,18 +648,32 @@ fun SettingsRow(
                 .heightIn(min = if (subtitle.isNullOrBlank()) 54.dp else 62.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
-            Row(
+            BoxWithConstraints(
                 Modifier
                     .fillMaxWidth()
                     .alpha(if (enabled) 1f else 0.45f)
                     .padding(end = 12.dp, top = 10.dp, bottom = 10.dp),
+            ) {
+            // 标题优先完整显示：有值时标题按固有宽占位（上限行宽 68% 防超长标题吃掉箭头），
+            // 值吃剩余宽度并省略。旧版标题 weight(1f)、值无 weight 先量固有宽，
+            // TV 左栏窄（约 223dp）时值把标题挤成「弹…/..」。
+            val titleMaxWidth = maxWidth * 0.68f
+            Row(
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                Column(
+                    (if (value.isNullOrBlank()) Modifier.weight(1f) else Modifier.widthIn(max = titleMaxWidth))
+                        .padding(end = 10.dp),
+                ) {
                     Text(
                         title,
                         fontSize = 15.sp,
-                        color = if (titleColor == Color.Unspecified) scheme.onSurface else titleColor,
+                        color = when {
+                            focusedFill -> Color(0xFF141433)
+                            titleColor == Color.Unspecified -> scheme.onSurface
+                            else -> titleColor
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -574,7 +683,7 @@ fun SettingsRow(
                             subtitle,
                             fontSize = 12.sp,
                             lineHeight = 16.sp,
-                            color = scheme.onSurfaceVariant,
+                            color = if (focusedFill) Color(0xFF141433).copy(alpha = 0.75f) else scheme.onSurfaceVariant,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -584,11 +693,13 @@ fun SettingsRow(
                     Text(
                         value,
                         fontSize = 13.sp,
-                        color = scheme.onSurfaceVariant,
+                        color = if (focusedFill) Color(0xFF141433).copy(alpha = 0.8f) else scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.End,
-                        modifier = Modifier.widthIn(max = valueMaxWidth),
+                        // weight 吃标题之外的剩余宽：不够就省略值，不再反挤标题；
+                        // fill 满剩余宽保证右对齐、箭头仍贴右缘
+                        modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(4.dp))
                 }
@@ -597,10 +708,11 @@ fun SettingsRow(
                     onClick != null -> Icon(
                         Icons.Rounded.ChevronRight,
                         contentDescription = null,
-                        tint = scheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        tint = if (focusedFill) Color(0xFF141433) else scheme.onSurfaceVariant.copy(alpha = 0.45f),
                         modifier = Modifier.size(18.dp),
                     )
                 }
+            }
             }
             if (divider) {
                 HorizontalDivider(
@@ -636,7 +748,14 @@ fun SettingsSwitchRow(
         divider = divider,
         onClick = { onCheckedChange(!checked) },
         trailing = {
-            Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled, colors = settingsSwitchColors())
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                enabled = enabled,
+                colors = settingsSwitchColors(),
+                // 整行已是焦点停靠点，开关本体不再单独吃焦点，遥控按确认键整行切换
+                modifier = Modifier.focusProperties { canFocus = false },
+            )
         },
     )
 }
@@ -671,7 +790,7 @@ fun SettingsRadioRow(
         modifier = modifier,
         subtitle = subtitle,
         divider = divider,
-        titleColor = if (selected) settingsAccent() else Color.Unspecified,
+        titleColor = Color.Unspecified, // 选中只靠右侧小勾标记，标题不染青冒充焦点
         onClick = onClick,
         trailing = {
             if (selected) {
@@ -717,6 +836,46 @@ fun SettingsBlock(
 
 // ---------------------------------------------------------------- 控件
 
+/**
+ * 设置滑杆统一遥控按键：左右调值（[onStep] 传 -1/+1，返回是否消费；
+ * 到界返回 false 表示离开滑杆），上下移焦点。
+ *
+ * 到界逃逸必须在这里显式做、并消费按键：只 return false 放行的话，
+ * Material3 Slider 本体仍会把左右键当调值消费掉（钳制后值不变），
+ * 焦点永远逃不出滑杆，右栏左键到界回不了左栏。左界优先走
+ * [LocalSettingsExitLeft] 直达左栏当前行，没有时几何逃逸到左邻控件
+ * （如步进器的减号钮）；右界几何逃逸到右邻控件（如加号钮）。
+ *
+ * Material3 Slider 内部把上下键也当增减值消费，不在 preview 阶段拦下，
+ * 焦点就永远移不出滑杆（上下键变成调值）。上下键找不到焦点候选时也吞掉，
+ * 绝不落到 Slider 本体调值。
+ */
+@Composable
+internal fun Modifier.settingsSliderKeys(onStep: (Int) -> Boolean): Modifier {
+    val focusManager = LocalFocusManager.current
+    val exitLeft = LocalSettingsExitLeft.current
+    return onPreviewKeyEvent { e ->
+        if (e.type != KeyEventType.KeyDown) {
+            // 上下键抬起时焦点已移到新控件，吞掉免得触发它的按键逻辑
+            e.key == Key.DirectionUp || e.key == Key.DirectionDown
+        } else when (e.key) {
+            Key.DirectionLeft -> {
+                if (!onStep(-1) && exitLeft?.invoke() != true) {
+                    focusManager.moveFocus(FocusDirection.Left)
+                }
+                true
+            }
+            Key.DirectionRight -> {
+                if (!onStep(1)) focusManager.moveFocus(FocusDirection.Right)
+                true
+            }
+            Key.DirectionUp -> { focusManager.moveFocus(FocusDirection.Up); true }
+            Key.DirectionDown -> { focusManager.moveFocus(FocusDirection.Down); true }
+            else -> false
+        }
+    }
+}
+
 /** 整数微调：滑条快速定位，加减按钮每次只改变一个单位。 */
 @Composable
 fun SettingsStepper(
@@ -738,10 +897,11 @@ fun SettingsStepper(
                 color = settingsAccent(),
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onReset, enabled = canReset) { Text("恢复默认") }
+            TextButton(onClick = onReset, enabled = canReset, modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp))) { Text("恢复默认") }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(
+                modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)),
                 enabled = value > range.first,
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -758,9 +918,15 @@ fun SettingsStepper(
                 },
                 valueRange = range.first.toFloat()..range.last.toFloat(),
                 steps = (range.last - range.first - 1).coerceAtLeast(0),
-                modifier = Modifier.weight(1f).semantics { contentDescription = title },
+                modifier = Modifier.weight(1f).tvHasFocusRing(RoundedCornerShape(12.dp)).semantics { contentDescription = title }
+                    .settingsSliderKeys { dir ->
+                        // 到界不消费，左右键可逃逸到加减按钮
+                        if ((dir < 0 && value <= range.first) || (dir > 0 && value >= range.last)) false
+                        else { onValueChange((value + dir).coerceIn(range)); true }
+                    },
             )
             IconButton(
+                modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)),
                 enabled = value < range.last,
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -818,16 +984,14 @@ fun SettingsChip(
     val scheme = MaterialTheme.colorScheme
     val accent = settingsAccent()
     val shape = RoundedCornerShape(10.dp)
+    val chipInteraction = remember { MutableInteractionSource() }
+    val chipFocused by chipInteraction.collectIsFocusedAsState()
     Row(
         modifier
             .clip(shape)
-            .background(if (selected) accent.copy(alpha = 0.14f) else settingsIdleFill())
-            .border(
-                if (selected) 1.5.dp else 1.dp,
-                if (selected) accent else settingsBorder(),
-                shape,
-            )
-            .clickable(enabled = enabled, onClick = onClick)
+            .background(when { chipFocused -> Color.White; selected -> Color.White.copy(alpha = 0.16f); else -> settingsIdleFill() })
+            .border(0.8.dp, if (chipFocused) Color.Transparent else Color.White.copy(alpha = 0.14f), shape)
+            .clickable(interactionSource = chipInteraction, indication = null, enabled = enabled, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -840,7 +1004,7 @@ fun SettingsChip(
             label,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) accent else scheme.onSurfaceVariant,
+            color = when { chipFocused -> Color(0xFF141433); selected -> Color.White; else -> scheme.onSurfaceVariant },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -870,7 +1034,22 @@ fun SettingsSlider(
                 color = settingsAccent(),
             )
         }
+        val sliderInteraction = remember { MutableInteractionSource() }
+        val sliderFocused by sliderInteraction.collectIsFocusedAsState()
         Slider(
+            interactionSource = sliderInteraction,
+            modifier = Modifier.settingsFocusRing(sliderFocused, 12f)
+                .settingsSliderKeys { dir ->
+                    // TV 遥控左右键调滑杆（步长=全程1/20，有steps时按格），上下键移焦点
+                    if ((dir < 0 && value <= range.start) || (dir > 0 && value >= range.endInclusive)) false
+                    else {
+                        val span = range.endInclusive - range.start
+                        val step = if (steps > 0) span / (steps + 1) else span / 20f
+                        onValueChange((value + dir * step).coerceIn(range))
+                        onValueChangeFinished?.invoke()
+                        true
+                    }
+                },
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onValueChange,
             valueRange = range,
@@ -897,7 +1076,10 @@ fun SettingsTextField(
     val scheme = MaterialTheme.colorScheme
     val accent = settingsAccent()
     val fill = scheme.onSurface.copy(alpha = 0.06f)
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
     TextField(
+        interactionSource = interaction,
         value = value,
         onValueChange = onValueChange,
         singleLine = singleLine,
@@ -924,7 +1106,7 @@ fun SettingsTextField(
             unfocusedTrailingIconColor = scheme.onSurfaceVariant,
         ),
         shape = RoundedCornerShape(12.dp),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.settingsFocusRing(focused, 12f).fillMaxWidth(),
     )
 }
 
@@ -938,11 +1120,14 @@ fun SettingsPrimaryButton(
     enabled: Boolean = true,
     loading: Boolean = false,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
         shape = RoundedCornerShape(14.dp),
-        modifier = modifier.fillMaxWidth().height(48.dp),
+        interactionSource = interaction,
+        modifier = modifier.settingsFocusRing(focused, 14f).fillMaxWidth().height(48.dp),
     ) {
         if (loading) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
@@ -968,14 +1153,17 @@ fun SettingsSecondaryButton(
 ) {
     val scheme = MaterialTheme.colorScheme
     val color = if (danger) scheme.error else settingsAccent()
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(14.dp),
+        interactionSource = interaction,
         border = BorderStroke(1.dp, if (danger) scheme.error.copy(alpha = 0.6f) else scheme.outlineVariant),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = color),
         contentPadding = PaddingValues(horizontal = 12.dp),
-        modifier = modifier.height(48.dp),
+        modifier = modifier.settingsFocusRing(focused, 14f).height(48.dp),
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -987,7 +1175,7 @@ fun SettingsSecondaryButton(
 
 /** 小号胶囊标签（使用中、已禁用、PY） */
 @Composable
-fun SettingsBadge(text: String, modifier: Modifier = Modifier, color: Color = settingsAccent()) {
+fun SettingsBadge(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Text(
         text,
         fontSize = 10.sp,
@@ -1022,7 +1210,7 @@ fun SettingsNotice(text: String, modifier: Modifier = Modifier, action: String? 
             modifier = Modifier.weight(1f).padding(vertical = 8.dp),
         )
         if (action != null) {
-            TextButton(onClick = onAction) { Text(action, color = scheme.error, fontSize = 12.sp) }
+            TextButton(onClick = onAction, modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp))) { Text(action, color = scheme.error, fontSize = 12.sp) }
         }
     }
 }
@@ -1065,7 +1253,7 @@ fun SettingsEmpty(
         }
         if (action != null) {
             Spacer(Modifier.height(20.dp))
-            Button(onClick = onAction, shape = RoundedCornerShape(999.dp)) {
+            Button(onClick = onAction, shape = RoundedCornerShape(999.dp), modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp))) {
                 Text(action, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
@@ -1082,7 +1270,8 @@ fun SettingsListPage(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // 列表页内容自己滚动、自己决定宽度；这里只让开横屏两侧的挖孔和导航栏
-    Column(modifier.fillMaxSize().horizontalSafePadding()) {
+    val embedded = LocalSettingsEmbedded.current
+    Column(modifier.fillMaxSize().then(if (embedded) Modifier else Modifier.horizontalSafePadding())) {
         SettingsTopBar(title = title, onBack = onBack, actions = actions)
         content()
     }

@@ -1,6 +1,12 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
 import com.github.tvbox.osc.mobile.ui.adaptive.adaptivePage
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,7 +81,10 @@ fun TmdbSourceMatchScreen(onBack: () -> Unit) {
     val enabledCount = remember(allSources, revision) { TmdbStore.sourceMatchEnabledCount(allSources.map { it.key }) }
 
     // 横屏/平板：让开挖孔，整页限宽居中
-    Column(Modifier.fillMaxSize().adaptivePage()) {
+    // 从 TMDB 配置页点进来时原行已销毁：进页落首个可聚焦项，不留无焦点
+    val rootFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(200); runCatching { rootFocus.requestFocus() } }
+    Column(Modifier.fillMaxSize().focusRequester(rootFocus).focusGroup().adaptivePage()) {
         // 顶栏 + 批量菜单
         SettingsTopBar(title = "站源 TMDB 匹配", onBack = onBack) {
             var menuOpen by remember { mutableStateOf(false) }
@@ -159,7 +168,7 @@ fun TmdbSourceMatchScreen(onBack: () -> Unit) {
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
                 trailingIcon = if (query.isNotEmpty()) {
                     {
-                        IconButton(onClick = { query = "" }) {
+                        IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), onClick = { query = "" }) {
                             Icon(Icons.Rounded.Clear, contentDescription = "清空", modifier = Modifier.size(20.dp))
                         }
                     }

@@ -64,8 +64,9 @@ internal fun ShortDramaDanmaku(
     DisposableEffect(renderer) { onDispose { renderer.release() } }
     val running = playing()
     var frame by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(running, options.enabled) {
-        if (running && options.enabled) while (isActive) withFrameNanos { frame = it }
+    // 没弹幕就不跑逐帧循环：原 items 为空也每帧重绘整屏 Canvas，纯给视频掉帧
+    LaunchedEffect(running, options.enabled, items.isEmpty()) {
+        if (running && options.enabled && items.isNotEmpty()) while (isActive) withFrameNanos { frame = it }
     }
     // A drawing-only Compose node preserves the player's gestures underneath.
     Canvas(modifier) {

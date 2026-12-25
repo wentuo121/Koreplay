@@ -1,5 +1,8 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import androidx.compose.ui.graphics.Color
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -495,7 +498,7 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 title = { Text("恢复默认播放设置", color = scheme.onSurface) },
                 text = { Text("渲染方式、内核、画中画、手势等选项都会恢复默认。", color = scheme.onSurfaceVariant) },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = {
                         showReset = false
                         PlaybackPrefs.reset()
                         PipController.refresh()
@@ -503,7 +506,7 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                         Toast.makeText(context, "已恢复默认", Toast.LENGTH_SHORT).show()
                     }) { Text("恢复", color = scheme.primary) }
                 },
-                dismissButton = { TextButton(onClick = { showReset = false }) { Text("取消") } },
+                dismissButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { showReset = false }) { Text("取消") } },
             )
         }
     }
@@ -525,9 +528,10 @@ private fun RenderCard(
     val shape = RoundedCornerShape(12.dp)
     Column(
         modifier
+            .tvFocusHighlight(shape, scaleAmount = 1f)
             .clip(shape)
-            .background(if (selected) accent.copy(alpha = 0.14f) else settingsIdleFill())
-            .border(if (selected) 1.5.dp else 1.dp, if (selected) accent else settingsBorder(), shape)
+            .background(if (selected) Color.White.copy(alpha = 0.10f) else settingsIdleFill())
+            .border(1.dp, if (selected) Color.White.copy(alpha = 0.35f) else settingsBorder(), shape)
             .clickable {
                 if (!selected) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
@@ -539,7 +543,7 @@ private fun RenderCard(
                 title,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (selected) accent else scheme.onSurface,
+                color = scheme.onSurface,
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )

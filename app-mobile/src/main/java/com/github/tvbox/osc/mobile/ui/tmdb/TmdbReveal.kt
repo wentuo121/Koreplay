@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -26,6 +27,7 @@ fun TmdbStaggeredReveal(
     offsetDp: Float = 16f,
     content: @Composable () -> Unit,
 ) {
+    if (isTvUi()) { content(); return } // 流畅版 TV：区块直接出现，不做错峰浮现动画
     var started by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(index * 55L)

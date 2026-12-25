@@ -1,10 +1,16 @@
 package com.github.tvbox.osc.mobile.ui.theme
 
 import android.os.Build
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -13,7 +19,14 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -27,6 +40,15 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+
+/** 无 indication：clickable 聚焦/按下不铺任何灰底（TV 焦点只有白框）。
+ * LocalIndication 类型非空不能传 null，用空节点 indication 全局替换默认平台高亮。 */
+internal object TvNoIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        object : Modifier.Node() {}
+    override fun hashCode(): Int = 0x7F31
+    override fun equals(other: Any?): Boolean = other === this
+}
 
 /** 当前主题设置，供各模块读取圆角/品牌色/导航文字等开关 */
 val LocalThemeConfig = staticCompositionLocalOf { ThemeConfig() }
@@ -115,6 +137,7 @@ fun ThemeConfig.isDark(): Boolean = when (mode) {
     ThemeMode.SYSTEM -> isSystemInDarkTheme()
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KoreplayTheme(config: ThemeConfig = ThemeConfig(), content: @Composable () -> Unit) {
     val context = LocalContext.current
@@ -134,13 +157,16 @@ fun KoreplayTheme(config: ThemeConfig = ThemeConfig(), content: @Composable () -
             accentTones(config.accent)
         }
     }
-    val scheme = remember(tones, dark, config.darkStyle, config.tint) {
-        if (dark) {
-            val base = if (config.darkStyle == DarkStyle.OLED) OledNeutrals else DarkNeutrals
-            darkScheme(tones, base.tinted(tones.darkContainer, config.tint))
+    val tv = isTvUi()
+    val scheme = remember(tones, dark, config.darkStyle, config.tint, tv, config.fluentTheme) {
+        val base = if (dark) {
+            val neutrals = if (config.darkStyle == DarkStyle.OLED) OledNeutrals else DarkNeutrals
+            darkScheme(tones, neutrals.tinted(tones.darkContainer, config.tint))
         } else {
             lightScheme(tones, LightNeutrals.tinted(tones.lightContainer, config.tint))
         }
+        // TV 全 UI「月光磨砂」：色板换半透明玻璃，根层光晕底透出来；手机原样
+        if (tv) tvFrostedScheme(base, true) else base
     }
 
     // 字号：资源配置里已带 Activity 创建时的倍率（MainActivity.attachBaseContext），
@@ -155,13 +181,28 @@ fun KoreplayTheme(config: ThemeConfig = ThemeConfig(), content: @Composable () -
 
     MaterialTheme(colorScheme = scheme, typography = KoreplayTypography) {
         CompositionLocalProvider(
+            // 全局无阴影根因修复（Koh 反复报的灰底）：clickable 默认 indication 在 TV
+            // 聚焦时给整卡盖一层灰色高亮，海报图盖住上半、标题区露出灰矩形，看着像阴影。
+            // 之前只删了卡片背景/投影，没关 indication，所以修八遍还在。TV 焦点只有白框，
+            // 全局关掉 foundation indication + Material ripple，任何卡/行/钮都不再铺灰底。
+            LocalIndication provides TvNoIndication,
+            LocalRippleConfiguration provides null,
             LocalThemeConfig provides config,
             LocalAccentTones provides tones,
             LocalDensity provides themedDensity,
             LocalConfiguration provides adaptiveConfiguration(),
             LocalHapticFeedback provides haptics,
-            content = content,
-        )
+        ) {
+            // TV 遥控：根节点成焦点组并在启动时请求焦点，D-pad 一进来就有落点，
+            // 不用先触摸一下才能移动（盒子无触屏时的关键一步）。
+            val rootFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { rootFocus.requestFocus() } }
+            Box(
+                Modifier.fillMaxSize()
+                    .then(if (tv) Modifier.tvAmbientBackdrop(true) else Modifier)
+                    .focusRequester(rootFocus).focusGroup()
+            ) { content() }
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
 import android.content.Intent
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -34,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +45,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -82,6 +86,9 @@ fun TmdbConfigScreen(
     onOpenSourceMatch: () -> Unit,
 ) {
     val context = LocalContext.current
+    val firstRowFocus = remember { FocusRequester() }
+    val embeddedPane = com.github.tvbox.osc.mobile.ui.settings.LocalSettingsEmbedded.current
+    LaunchedEffect(Unit) { if (!embeddedPane) { kotlinx.coroutines.delay(180); if (!runCatching { firstRowFocus.requestFocus() }.getOrDefault(false)) { kotlinx.coroutines.delay(350); runCatching { firstRowFocus.requestFocus() } } } }
     val sources = remember { ApiConfig.get().getSourceBeanList() }
 
     var accessToken by rememberSaveable {
@@ -107,14 +114,22 @@ fun TmdbConfigScreen(
     // 打开集成时自动纠正依赖关系
     if (!integration && inlinePlay) inlinePlay = false
 
-    val matchCount = remember(integration) { TmdbStore.sourceMatchEnabledCount(sources.map { it.key }) }
-    // 预览用已匹配影片的 Logo，一条都没匹配过就用占位提示
-    val previewLogo = remember(TmdbStore.logoLocks) {
-        TmdbStore.allSavedMatches().values
-            .mapNotNull { (TmdbStore.lockedLogo(it.tmdbId, it.isMovie) ?: it.logoPath)?.takeIf { path -> path.isNotEmpty() } }
-            .firstOrNull()
-            ?.let { TmdbApi.getImageUrl(it, "w500") }
-            .orEmpty()
+    // 首帧不做重活：匹配计数/预览 Logo 涉及整表解析，放后台算完再填，
+    // 否则设置里按确认要卡一下才进得来
+    var matchCount by remember { mutableIntStateOf(0) }
+    var previewLogo by remember { mutableStateOf("") }
+    LaunchedEffect(integration, TmdbStore.logoLocks) {
+        val (count, logo) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val c = TmdbStore.sourceMatchEnabledCount(sources.map { it.key })
+            val l = TmdbStore.allSavedMatches().values
+                .mapNotNull { (TmdbStore.lockedLogo(it.tmdbId, it.isMovie) ?: it.logoPath)?.takeIf { path -> path.isNotEmpty() } }
+                .firstOrNull()
+                ?.let { TmdbApi.getImageUrl(it, "w500") }
+                .orEmpty()
+            c to l
+        }
+        matchCount = count
+        previewLogo = logo
     }
 
     SettingsPage(
@@ -165,6 +180,7 @@ fun TmdbConfigScreen(
     ) {
         SettingsGroup("功能") {
             SettingsSwitchRow(
+                modifier = Modifier.focusRequester(firstRowFocus),
                 title = "启用 TMDB 集成",
                 icon = Icons.Rounded.Movie,
                 iconColor = SettingsTint.Teal,
@@ -305,7 +321,7 @@ fun TmdbConfigScreen(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     leadingIcon = { Icon(Icons.Rounded.Key, null, modifier = Modifier.size(20.dp)) },
                     trailingIcon = {
-                        IconButton(onClick = { tokenVisible = !tokenVisible }) {
+                        IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), onClick = { tokenVisible = !tokenVisible }) {
                             Icon(
                                 if (tokenVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                 contentDescription = if (tokenVisible) "隐藏 Token" else "显示 Token",
@@ -328,7 +344,7 @@ fun TmdbConfigScreen(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     leadingIcon = { Icon(Icons.Rounded.Key, null, modifier = Modifier.size(20.dp)) },
                     trailingIcon = {
-                        IconButton(onClick = { mdbKeyVisible = !mdbKeyVisible }) {
+                        IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), onClick = { mdbKeyVisible = !mdbKeyVisible }) {
                             Icon(if (mdbKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                 contentDescription = if (mdbKeyVisible) "隐藏 MDBList Key" else "显示 MDBList Key",
                                 modifier = Modifier.size(20.dp))
@@ -367,7 +383,7 @@ fun TmdbConfigScreen(
                     Text("清空 Access Token、MDBList API Key 和 API / 图片代理。功能开关和站源匹配记录保留。")
                 },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = {
                         confirmClear = false
                         TmdbStore.clearConfig()
                         accessToken = ""
@@ -378,7 +394,7 @@ fun TmdbConfigScreen(
                     }) { Text("清除", color = scheme.error) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { confirmClear = false }) { Text("取消") }
+                    TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { confirmClear = false }) { Text("取消") }
                 },
             )
         }
@@ -440,7 +456,7 @@ private fun ProxyInput(
             leadingIcon = { Icon(Icons.Rounded.Dns, null, modifier = Modifier.size(20.dp)) },
             trailingIcon = if (value.isNotEmpty()) {
                 {
-                    IconButton(onClick = { onValueChange("") }) {
+                    IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), onClick = { onValueChange("") }) {
                         Icon(Icons.Rounded.Clear, contentDescription = "清空", modifier = Modifier.size(18.dp))
                     }
                 }

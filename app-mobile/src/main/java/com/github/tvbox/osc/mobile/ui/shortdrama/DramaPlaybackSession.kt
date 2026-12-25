@@ -1,7 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
 import android.content.Context
-import android.graphics.SurfaceTexture
+import android.view.SurfaceHolder
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -15,7 +15,7 @@ import xyz.doikki.videoplayer.player.PlayerFactory
 import xyz.doikki.videoplayer.player.VideoView
 import xyz.doikki.videoplayer.render.IRenderView
 import xyz.doikki.videoplayer.render.RenderViewFactory
-import xyz.doikki.videoplayer.render.TextureRenderView
+import com.github.tvbox.osc.player.render.SurfaceRenderView
 
 internal data class DramaDecoderKey(val owner: Any, val source: Int, val episode: Int)
 internal class DramaPlaybackPool {
@@ -72,7 +72,7 @@ internal class DramaDecoder(
     var audioReady by mutableStateOf(false)
         private set
     val renderReady: Boolean get() = firstFrame || audioReady
-    /** 当前这块画布上有没有画出过画面；换画布（TextureView 重新附着）时归零 */
+    /** 当前这块画布上有没有画出过画面；Surface 销毁/重建时归零，封面重新垫底 */
     var frameShown by mutableStateOf(false)
         private set
     var released by mutableStateOf(false)
@@ -113,6 +113,10 @@ internal class DramaDecoder(
                 player.setOnRenderedFirstFrameListener {
                     if (!released) {
                         firstFrame = true
+                        // SurfaceView 没有 onSurfaceTextureUpdated，出画信号靠首帧回调：
+                        // 封面垫图此时让位（旧 TextureView 靠纹理更新置位，换 Surface 必须接这里，
+                        // 否则封面一直盖着/或提前撤掉露黑）
+                        frameShown = true
                         if (activationAt > 0) reportFirstFrame(false)
                     }
                 }
@@ -239,17 +243,22 @@ internal class DramaDecoder(
         (view.parent as? ViewGroup)?.removeView(view)
     }
 
-    /** 只关心"这块画布上出现过画面"，用来决定封面什么时候让位 */
-    private inner class FrameRenderView(context: Context) : TextureRenderView(context) {
-        override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-            super.onSurfaceTextureAvailable(surface, width, height)
-            // 已经出过画的画布重新挂上来时保留上一帧，只有还没出画才需要露封面
-            if (!released && !firstFrame) frameShown = false
+    /**
+     * 只关心"这块画布上出现过画面"，用来决定封面什么时候让位。
+     * 渲染层必须 SurfaceView：TextureView 在 Koh 盒子上真机有声音没画面（黑屏，
+     * 与点播/直播默认 SurfaceView 同因，见 MobileApp 迁移注释）；旧版这里写死
+     * TextureRenderView，正是短剧推荐进来黑屏的根因。出画置位走首帧回调（见 init）。
+     */
+    private inner class FrameRenderView(context: Context) : SurfaceRenderView(context) {
+        override fun surfaceCreated(holder: SurfaceHolder) {
+            // 新 Surface 还没出画：先露封面垫底，首帧回调再撤
+            if (!released) frameShown = false
+            super.surfaceCreated(holder)
         }
 
-        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
-            super.onSurfaceTextureUpdated(surface)
-            if (!released && !frameShown) frameShown = true
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            if (!released) frameShown = false
+            super.surfaceDestroyed(holder)
         }
     }
 }

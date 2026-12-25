@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -68,7 +69,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -261,12 +261,13 @@ private fun FloatingLogBall(
 ) {
     val shape = CircleShape
     // 正在记录时球体外围一圈缓慢呼吸的光晕，像录音/录屏指示灯，一眼就知道「现在在抓日志」
-    val pulse by rememberInfiniteTransition(label = "floatingLogPulse").animateFloat(
+    // 流畅版 TV：悬浮球不呼吸（开着日志时无限动画常驻掉帧），静态光晕
+    val pulse = if (isTvUi()) 0.55f else rememberInfiniteTransition(label = "floatingLogPulse").animateFloat(
         initialValue = 0.28f,
         targetValue = 0.85f,
         animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "floatingLogPulseAlpha",
-    )
+    ).value
     Box(
         modifier
             .size(size)
@@ -297,7 +298,6 @@ private fun FloatingLogBall(
         Box(
             Modifier
                 .size(size - 10.dp)
-                .shadow(8.dp, shape)
                 .clip(shape)
                 .background(Brush.linearGradient(listOf(Color(0xFF232833), Color(0xFF14171F))))
                 .border(1.dp, Color.White.copy(alpha = 0.10f), shape),
@@ -371,7 +371,6 @@ private fun FloatingLogPanel(
 
     Column(
         modifier
-            .shadow(24.dp, RoundedCornerShape(22.dp))
             .clip(RoundedCornerShape(22.dp))
             .background(ConsolePanelBg)
             .border(1.dp, ConsoleBorder, RoundedCornerShape(22.dp))
@@ -427,7 +426,6 @@ private fun FloatingLogPanel(
             ) {
                 Row(
                     Modifier
-                        .shadow(6.dp, RoundedCornerShape(999.dp))
                         .clip(RoundedCornerShape(999.dp))
                         .background(ConsoleAccent)
                         .clickable {
@@ -457,12 +455,12 @@ private fun FloatingLogPanelHeader(
     onOpenFullLog: () -> Unit,
     onClose: () -> Unit,
 ) {
-    val dotPulse by rememberInfiniteTransition(label = "floatingLogDot").animateFloat(
+    val dotPulse = if (isTvUi()) 1f else rememberInfiniteTransition(label = "floatingLogDot").animateFloat(
         initialValue = 0.4f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(1000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "floatingLogDotAlpha",
-    )
+    ).value
     Column(Modifier.fillMaxWidth().padding(top = 12.dp, start = 14.dp, end = 10.dp, bottom = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(

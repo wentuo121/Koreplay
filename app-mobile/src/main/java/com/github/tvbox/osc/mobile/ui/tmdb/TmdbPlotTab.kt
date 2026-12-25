@@ -57,7 +57,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -338,19 +337,19 @@ private fun InfoChipList(movie: TmdbMovieDetail) {
     val scheme = MaterialTheme.colorScheme
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         movie.releaseDate?.takeIf { it.isNotEmpty() }?.let {
-            PlotChip(icon = Icons.Rounded.CalendarToday, text = it.substringBefore("-"), tint = scheme.primary, bg = scheme.surfaceContainerHighest.copy(alpha = 0.5f), textColor = scheme.onSurface, bold = false)
+            PlotChip(icon = Icons.Rounded.CalendarToday, text = it.substringBefore("-"), tint = scheme.primary, bg = Color.White.copy(alpha = 0.13f), textColor = scheme.onSurface, bold = false)
         }
         movie.runtime?.takeIf { it > 0 }?.let { runtime ->
             val hours = runtime / 60
             val minutes = runtime % 60
             val text = if (hours > 0) "${hours}小时${minutes}分钟" else "${minutes}分钟"
-            PlotChip(icon = Icons.Rounded.AccessTime, text = text, tint = scheme.primary, bg = scheme.surfaceContainerHighest.copy(alpha = 0.5f), textColor = scheme.onSurface, bold = false)
+            PlotChip(icon = Icons.Rounded.AccessTime, text = text, tint = scheme.primary, bg = Color.White.copy(alpha = 0.13f), textColor = scheme.onSurface, bold = false)
         }
         movie.voteAverage?.takeIf { it > 0 }?.let {
             PlotChip(icon = Icons.Rounded.Star, text = "%.1f".format(it), tint = Color(0xFFFFA000), bg = Color(0xFFFFA000).copy(alpha = 0.15f), textColor = Color(0xFFFFA000), bold = true)
         }
         if (movie.genres.isNotEmpty()) {
-            PlotChip(icon = Icons.Rounded.Category, text = movie.genres.take(3).joinToString(" / ") { it.name }, tint = scheme.primary, bg = scheme.surfaceContainerHighest.copy(alpha = 0.5f), textColor = scheme.onSurface, bold = false)
+            PlotChip(icon = Icons.Rounded.Category, text = movie.genres.take(3).joinToString(" / ") { it.name }, tint = scheme.primary, bg = Color.White.copy(alpha = 0.13f), textColor = scheme.onSurface, bold = false)
         }
     }
 }
@@ -461,7 +460,7 @@ private fun SeasonPlotContent(vm: TmdbPlotViewModel, state: PlotUiState, onOpenP
         Text("分集剧情", fontSize = 14.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.width(8.dp))
         Surface(
-            color = scheme.primaryContainer.copy(alpha = 0.5f),
+            color = Color.White.copy(alpha = 0.16f),
             shape = RoundedCornerShape(4.dp),
         ) {
             Text(
@@ -611,7 +610,6 @@ private fun PlotAvatar(url: String, size: Int, name: String) {
     Box(
         Modifier
             .size(size.dp)
-            .shadow(2.dp, CircleShape)
             .clip(CircleShape)
             .background(scheme.surfaceContainerHighest),
         contentAlignment = Alignment.Center,
@@ -730,7 +728,7 @@ fun TmdbPlotSidePanel(
                             Modifier
                                 .size(32.dp)
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(scheme.surfaceContainerHighest.copy(alpha = 0.5f))
+                                .background(Color.White.copy(alpha = 0.13f))
                                 .clickable { onDismiss() },
                             contentAlignment = Alignment.Center,
                         ) {

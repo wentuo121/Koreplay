@@ -1,6 +1,21 @@
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
 import androidx.compose.foundation.background
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusGroup
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import com.github.tvbox.osc.mobile.ui.component.tvImageFocusRing
+import com.github.tvbox.osc.mobile.ui.component.tvFocusMemoryRegister
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -73,7 +88,7 @@ internal fun DramaHistory(bottomInset: Dp, onItem: (DramaItem, Boolean) -> Unit)
                 }
             }
             val current = pager.currentPage
-            if (pages[current].isNotEmpty()) Row(Modifier.clip(CircleShape).clickable { clear = current }.padding(horizontal = 10.dp, vertical = 6.dp),
+            if (pages[current].isNotEmpty()) Row(Modifier.clip(CircleShape).tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable { clear = current }.padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.DeleteSweep, null, Modifier.size(16.dp), tint = palette.secondary)
                 Spacer(Modifier.width(3.dp)); Text("清空", fontSize = 13.sp, color = palette.secondary)
@@ -81,6 +96,9 @@ internal fun DramaHistory(bottomInset: Dp, onItem: (DramaItem, Boolean) -> Unit)
         }
         HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
             val rows = pages[page]
+            // 相邻页已组合：非当前页阻断焦点进入，方向键不许落进看不见的页
+            Box(Modifier.fillMaxSize().focusGroup()
+                .focusProperties { if (page != pager.currentPage) onEnter = { FocusRequester.Cancel } }) {
             if (rows.isEmpty()) {
                 DramaHistoryEmpty(page, palette)
             } else {
@@ -103,10 +121,11 @@ internal fun DramaHistory(bottomInset: Dp, onItem: (DramaItem, Boolean) -> Unit)
                         }
                     }
                     item(key = "hint") {
-                        Text("左滑可删除单条记录", Modifier.fillMaxWidth().padding(vertical = 14.dp), fontSize = 11.5.sp,
+                        Text("左滑、长按或菜单键可删除单条记录", Modifier.fillMaxWidth().padding(vertical = 14.dp), fontSize = 11.5.sp,
                             color = palette.tertiary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     }
                 }
+            }
             }
         }
     }
@@ -114,12 +133,14 @@ internal fun DramaHistory(bottomInset: Dp, onItem: (DramaItem, Boolean) -> Unit)
         val label = if (clear == 2) "收藏" else "${labels[clear]}记录"
         BaseThemeOverlay {
             val sheet = dramaSheetPalette()
+            val cancelFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { kotlinx.coroutines.delay(120); runCatching { cancelFocus.requestFocus() } }
             AlertDialog(onDismissRequest = { clear = -1 }, containerColor = sheet.background, titleContentColor = sheet.text, textContentColor = sheet.secondary,
                 shape = RoundedCornerShape(18.dp),
                 title = { Text("清空$label", fontSize = 18.sp, fontWeight = FontWeight.SemiBold) },
                 text = { Text("将清空全部 ${pages[clear].size} 条${label}，此操作无法撤销。", fontSize = 14.sp, lineHeight = 20.sp) },
-                dismissButton = { TextButton(onClick = { clear = -1 }) { Text("取消", color = sheet.secondary) } },
-                confirmButton = { TextButton(onClick = {
+                dismissButton = { TextButton(onClick = { clear = -1 }, modifier = Modifier.focusRequester(cancelFocus).tvHasFocusRing(CircleShape)) { Text("取消", color = sheet.secondary) } },
+                confirmButton = { TextButton(modifier = Modifier.tvHasFocusRing(CircleShape), onClick = {
                     when (clear) { 0 -> ShortDramaRepository.clearBrowse(); 1 -> ShortDramaRepository.clearHistory(); 2 -> ShortDramaRepository.clearFavorites() }
                     clear = -1
                 }) { Text("清空", color = DramaDanger, fontWeight = FontWeight.SemiBold) } })
@@ -149,6 +170,7 @@ private fun DramaHistoryRow(row: DramaProgress, page: Int, palette: DramaPalette
     val density = LocalDensity.current
     val threshold = with(density) { 80.dp.toPx() }
     var drag by remember(row.item.key, page) { mutableFloatStateOf(0f) }
+    var focused by remember { mutableStateOf(false) }
     val delete by rememberUpdatedState(onDelete)
     val sourceName = ApiConfig.get().getSource(row.item.sourceKey)?.name.orEmpty()
     val shape = RoundedCornerShape(12.dp)
@@ -174,9 +196,15 @@ private fun DramaHistoryRow(row: DramaProgress, page: Int, palette: DramaPalette
                     onDragEnd = { if (drag < -threshold) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); delete() }; drag = 0f },
                     onDragCancel = { drag = 0f },
                 )
-            }.clickable(onClick = onClick).padding(horizontal = if (palette.wallpaper) 10.dp else 0.dp, vertical = 8.dp),
+            }.tvFocusMemoryRegister().onFocusChanged { focused = it.hasFocus } // 白框只圈封面图（见下方 poster Box），整行不描边
+            // TV 无左滑：菜单键/长按确认键删单条
+            .onPreviewKeyEvent { e ->
+                if (e.type == KeyEventType.KeyDown && e.key == Key.Menu) { delete(); true } else false
+            }
+            .combinedClickable(onClick = onClick, onLongClick = { delete() })
+            .padding(horizontal = if (palette.wallpaper) 10.dp else 0.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(if (page == 1) 116.dp else 70.dp).aspectRatio(if (page == 1) 1.4f else .72f).clip(RoundedCornerShape(8.dp))) {
+            Box(Modifier.width(if (page == 1) 116.dp else 70.dp).aspectRatio(if (page == 1) 1.4f else .72f).tvImageFocusRing(RoundedCornerShape(8.dp), focused).clip(RoundedCornerShape(8.dp))) {
                 DramaPoster(row.item, Modifier.fillMaxSize())
                 if (page == 1) {
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .55f)))))
@@ -211,7 +239,7 @@ private fun DramaHistoryRow(row: DramaProgress, page: Int, palette: DramaPalette
                 }
             }
             Spacer(Modifier.width(8.dp))
-            if (page == 1) DramaOutlineButton("续播", palette.accent, onClick)
+            if (page == 1) DramaOutlineButton("续播", palette.accent, onClick, focusable = false)
             else Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = palette.tertiary)
         }
     }

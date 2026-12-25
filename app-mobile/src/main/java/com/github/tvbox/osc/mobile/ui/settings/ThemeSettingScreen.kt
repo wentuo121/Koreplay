@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
 import android.os.Build
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -365,12 +366,12 @@ fun ThemeSettingScreen(onBack: () -> Unit) {
                 title = { Text("恢复默认外观", color = scheme.onSurface) },
                 text = { Text("强调色、深浅模式和界面选项都会恢复默认，最近自定义的颜色会保留。", color = scheme.onSurfaceVariant) },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = {
                         showReset = false
                         ThemeState.reset()
                     }) { Text("恢复", color = scheme.primary) }
                 },
-                dismissButton = { TextButton(onClick = { showReset = false }) { Text("取消") } },
+                dismissButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { showReset = false }) { Text("取消") } },
             )
         }
     }
@@ -436,7 +437,7 @@ private fun ThemePreviewCard() {
         LinearProgressIndicator(progress = { 0.62f }, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = {}) {
+            Button(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(14.dp)), onClick = {}) {
                 Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("立即播放")
@@ -624,9 +625,9 @@ private fun ImportThemeDialog(initial: String, onDismiss: () -> Unit, onImport: 
                 }
             },
             confirmButton = {
-                TextButton(onClick = { onImport(code) }, enabled = code.isNotBlank()) { Text("应用", color = scheme.primary) }
+                TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { onImport(code) }, enabled = code.isNotBlank()) { Text("应用", color = scheme.primary) }
             },
-            dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+            dismissButton = { TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = onDismiss) { Text("取消") } },
         )
     }
 }

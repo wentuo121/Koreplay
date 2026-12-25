@@ -205,19 +205,26 @@ class TmdbDetailViewModel : ViewModel() {
         _state.update { TmdbDetailUiState(loading = true) }
         viewModelScope.launch {
             try {
-                // 核心三请求（详情/演职员/图片）先到就出内容，骨架立刻结束；
-                // 扩展数据（视频/外部ID/关键词/推荐/相似）异步补齐，区块按需浮现
-                coroutineScope {
-                    awaitAll(
-                        async { if (isMovie) _state.update { it.copy(movie = TmdbApi.getMovieDetail(id)) } else _state.update { it.copy(tv = TmdbApi.getTvDetail(id)) } },
-                        async { _state.update { it.copy(credits = if (isMovie) TmdbApi.getMovieCredits(id) else TmdbApi.getTvCredits(id)) } },
-                        async { _state.update { it.copy(images = if (isMovie) TmdbApi.getMovieImages(id, allLanguages = true) else TmdbApi.getTvImages(id, allLanguages = true)) } },
-                    )
+                // 主详情一到就出内容、结束骨架：旧版等详情+演职员+图片（全语言大包）
+                // 三路全齐才 loading=false，最慢一路决定进页速度。
+                // 演职员/图片后台补齐，区块按需浮现；扩展数据再异步补。
+                val creditsJob = async {
+                    runCatching {
+                        _state.update { it.copy(credits = if (isMovie) TmdbApi.getMovieCredits(id) else TmdbApi.getTvCredits(id)) }
+                    }
                 }
-                initializeImages()
+                val imagesJob = async {
+                    runCatching {
+                        _state.update { it.copy(images = if (isMovie) TmdbApi.getMovieImages(id, allLanguages = true) else TmdbApi.getTvImages(id, allLanguages = true)) }
+                        initializeImages()
+                    }
+                }
+                if (isMovie) _state.update { it.copy(movie = TmdbApi.getMovieDetail(id)) }
+                else _state.update { it.copy(tv = TmdbApi.getTvDetail(id)) }
                 if (!isMovie) loadFeaturedSeasonIfNeeded()
                 _state.update { it.copy(loading = false) }
                 loadExtended(id)
+                creditsJob.await(); imagesJob.await()
             } catch (e: Exception) {
                 _state.update { it.copy(error = e.message ?: e.toString(), loading = false) }
             }

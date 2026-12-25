@@ -1,6 +1,8 @@
 package com.github.tvbox.osc.mobile.ui.shortdrama
 
 import androidx.compose.animation.animateColorAsState
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -20,7 +22,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -45,6 +46,7 @@ import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperBackground
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
 import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 
 /** Brand red-orange shared by every short-drama surface, including the dark video layers. */
 private val DramaBrandRed = Color(0xFFFF4B33)
@@ -154,9 +156,9 @@ private fun baseIsDark(): Boolean = (LocalWallpaperBaseScheme.current ?: Materia
 @Composable
 internal fun dramaPalette(): DramaPalette {
     val wallpaper by WallpaperStore.state.collectAsStateWithLifecycle()
-    val dark = baseIsDark()
+    val dark = isTvUi() || baseIsDark() // 流畅版深底强制深色配色，标题白字
     return when {
-        !wallpaper.isActive -> if (dark) DarkPalette else LightPalette
+        !wallpaper.isActive || isTvUi() -> if (dark) DarkPalette else LightPalette
         wallpaper.useLightText -> WallpaperLightTextPalette
         else -> WallpaperDarkTextPalette
     }.themed()
@@ -165,7 +167,7 @@ internal fun dramaPalette(): DramaPalette {
 /** Palette for solid sheets and dialogs, which never take wallpaper colors. */
 @Composable
 internal fun dramaSheetPalette(): DramaPalette =
-    (if (baseIsDark()) DarkPalette.copy(background = Color(0xFF1C1C21), card = Color(0xFF26262C), fill = Color(0xFF2A2A31))
+    (if (isTvUi() || baseIsDark()) DarkPalette.copy(background = Color(0xFF1C1C21), card = Color(0xFF26262C), fill = Color(0xFF2A2A31))
     else LightPalette.copy(card = Color(0xFFF5F6F8))).themed()
 
 /** Lets the hit test stop at this layer so taps on empty areas never reach the page underneath. */
@@ -200,7 +202,7 @@ internal fun DramaTab(
     val indicator by animateColorAsState(if (selected) palette.accent else Color.Transparent, label = "dramaTabIndicator")
     Column(
         modifier.fillMaxHeight()
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
             .padding(horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
@@ -216,11 +218,11 @@ internal fun DramaTab(
 @Composable
 internal fun DramaPillButton(
     text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    compact: Boolean = false, icon: ImageVector? = null,
+    compact: Boolean = false, icon: ImageVector? = null, focusable: Boolean = true,
 ) {
     Row(
         modifier.height(if (compact) 30.dp else 42.dp).clip(CircleShape)
-            .background(Brush.horizontalGradient(DramaGradient)).clickable(onClick = onClick)
+            .background(Brush.horizontalGradient(DramaGradient)).tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(enabled = focusable, onClick = onClick)
             .padding(horizontal = if (compact) 14.dp else 28.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
     ) {
@@ -233,10 +235,10 @@ internal fun DramaPillButton(
 }
 
 @Composable
-internal fun DramaOutlineButton(text: String, color: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun DramaOutlineButton(text: String, color: Color, onClick: () -> Unit, modifier: Modifier = Modifier, focusable: Boolean = true) {
     Box(
         modifier.height(28.dp).clip(CircleShape).border(1.dp, color.copy(alpha = .7f), CircleShape)
-            .clickable(onClick = onClick).padding(horizontal = 12.dp),
+            .tvFocusHighlight(RoundedCornerShape(12.dp), scaleAmount = 1f, outlineInset = 2.dp).clickable(enabled = focusable, onClick = onClick).padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) { Text(text, color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
 }
@@ -291,6 +293,7 @@ internal fun DramaMoreLoading(palette: DramaPalette) {
 /** Pulsing placeholder modifier; one layer per skeleton keeps it cheap. */
 @Composable
 internal fun Modifier.dramaPulse(): Modifier {
+    if (isTvUi()) return this // 流畅版 TV：骨架静态，不跑无限脉冲
     val transition = rememberInfiniteTransition(label = "dramaSkeleton")
     val alpha = transition.animateFloat(.5f, 1f, infiniteRepeatable(tween(760), RepeatMode.Reverse), label = "dramaSkeletonAlpha")
     return graphicsLayer { this.alpha = alpha.value }
@@ -363,8 +366,8 @@ internal fun DramaThinSlider(
         activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent,
     )
     Slider(
-        value = value, onValueChange = onValueChange, modifier = modifier, colors = colors, valueRange = valueRange,
-        thumb = { Box(Modifier.size(13.dp).shadow(2.dp, CircleShape).background(Color.White, CircleShape)) },
+        value = value, onValueChange = onValueChange, modifier = modifier.tvHasFocusRing(RoundedCornerShape(12.dp)), colors = colors, valueRange = valueRange,
+        thumb = { Box(Modifier.size(13.dp).background(Color.White, CircleShape)) },
         track = { state ->
             SliderDefaults.Track(sliderState = state, modifier = Modifier.height(3.dp), colors = colors,
                 drawStopIndicator = null, thumbTrackGapSize = 0.dp)

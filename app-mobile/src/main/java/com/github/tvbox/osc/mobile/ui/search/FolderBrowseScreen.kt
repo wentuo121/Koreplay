@@ -24,7 +24,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,7 +38,24 @@ import androidx.compose.ui.unit.sp
 import com.github.tvbox.osc.mobile.data.FolderBrowseState
 import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.ui.home.PosterCard
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import com.github.tvbox.osc.mobile.ui.component.TvWhitePillButton
+import com.github.tvbox.osc.mobile.ui.component.tvFocusHighlight
+import androidx.compose.foundation.shape.CircleShape
 import kotlinx.coroutines.flow.distinctUntilChanged
+
+/** 文件夹焦点记忆：进详情/下一层返回落原卡，不重置第一张 */
+private object FolderFocusMemory {
+    var title: String = ""
+    var itemKey: String = ""
+}
 
 /**
  * 文件夹浏览页：按条目的站源拉分类列表，点文件夹再往下钻一层。
@@ -79,7 +95,7 @@ fun FolderBrowseScreen(
                 .padding(start = 4.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = onBack, modifier = Modifier.tvFocusHighlight(CircleShape, scaleAmount = 1f)) {
                 Icon(
                     Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "返回",
@@ -105,7 +121,7 @@ fun FolderBrowseScreen(
             state.message.isNotEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(state.message, fontSize = 13.sp, color = scheme.onSurfaceVariant)
-                    TextButton(onClick = onRetry) { Text("重试") }
+                    TvWhitePillButton("重试", onRetry)
                 }
             }
 
@@ -130,6 +146,19 @@ private fun FolderGrid(
             .collect { last -> if (last >= 0 && last >= itemCount - 6) currentOnLoadMore() }
     }
     val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
+    // TV 初始焦点：返回落原卡，首次落第一张（旧版整页无初始焦点，方向键靠系统猜）
+    val tvUi = com.github.tvbox.osc.mobile.ui.theme.isTvUi()
+    val restoreKey = remember(state.title) {
+        if (FolderFocusMemory.title == state.title) FolderFocusMemory.itemKey else ""
+    }
+    val initialFocus = remember { FocusRequester() }
+    LaunchedEffect(state.title, state.items.isNotEmpty()) {
+        if (!tvUi || state.items.isEmpty()) return@LaunchedEffect
+        for (wait in listOf(0L, 150L, 350L)) {
+            if (wait > 0) kotlinx.coroutines.delay(wait)
+            if (runCatching { initialFocus.requestFocus() }.getOrDefault(false)) break
+        }
+    }
     // 竖屏三列，横屏/平板按宽度加列
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
     LazyVerticalGrid(
@@ -144,9 +173,19 @@ private fun FolderGrid(
         horizontalArrangement = Arrangement.spacedBy(if (modern) 12.dp else 10.dp),
         verticalArrangement = Arrangement.spacedBy(if (modern) 16.dp else 12.dp),
     ) {
-        itemsIndexed(state.items, key = { index, item -> "${item.sourceKey}#${item.id}#$index" }) { _, item ->
+        itemsIndexed(state.items, key = { index, item -> "${item.sourceKey}#${item.id}#$index" }) { index, item ->
+            val itemKey = "${item.sourceKey}#${item.id}#$index"
+            val isInitial = if (restoreKey.isNotEmpty()) itemKey == restoreKey else index == 0
             PosterCard(
                 item = item,
+                modifier = Modifier
+                    .then(if (isInitial) Modifier.focusRequester(initialFocus) else Modifier)
+                    .onFocusChanged {
+                        if (it.isFocused) {
+                            FolderFocusMemory.title = state.title
+                            FolderFocusMemory.itemKey = itemKey
+                        }
+                    },
                 onClick = { onOpenItem(item) },
                 onLongClick = {},
             )

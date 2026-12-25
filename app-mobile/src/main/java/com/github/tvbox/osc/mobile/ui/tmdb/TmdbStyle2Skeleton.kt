@@ -1,5 +1,6 @@
 package com.github.tvbox.osc.mobile.ui.tmdb
 
+import com.github.tvbox.osc.mobile.ui.theme.isTvUi
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -85,7 +86,9 @@ internal fun TmdbStyle2Skeleton(
     val safeRight = with(density) { insets.getRight(density, direction).toDp() }
     val compact = landscape && screenHeight < 420.dp
     val gutter = metrics.episodeSidePadding
-    val pulse = rememberInfiniteTransition(label = "style2LoadingPulse").animateFloat(
+    // 流畅版 TV：骨架静态透明度，不跑无限脉冲
+    val pulse = if (isTvUi()) androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(.85f) }
+    else rememberInfiniteTransition(label = "style2LoadingPulse").animateFloat(
         initialValue = .68f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(1_600, easing = FastOutSlowInEasing), RepeatMode.Reverse),

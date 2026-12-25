@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile.ui.settings
 
 import android.widget.Toast
+import com.github.tvbox.osc.mobile.ui.component.tvHasFocusRing
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -226,7 +227,7 @@ fun WallpaperSettingScreen(
                                 if (state.isDownloading) {
                                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                 } else {
-                                    IconButton(onClick = {
+                                    IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), onClick = {
                                         val url = urlInput.trim()
                                         if (url.isNotEmpty()) {
                                             scope.launch {
@@ -385,14 +386,14 @@ fun WallpaperSettingScreen(
             title = { Text("清空历史", color = scheme.onSurface) },
             text = { Text("确定要清空所有历史壁纸吗？", color = scheme.onSurfaceVariant) },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = {
                     WallpaperStore.clearHistory()
                     showClearHistory = false
                     Toast.makeText(context, "已清空历史", Toast.LENGTH_SHORT).show()
                 }) { Text("确定", color = scheme.primary) }
             },
             dismissButton = {
-                TextButton(onClick = { showClearHistory = false }) { Text("取消") }
+                TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { showClearHistory = false }) { Text("取消") }
             },
         )
     }
@@ -405,14 +406,14 @@ fun WallpaperSettingScreen(
             title = { Text("删除壁纸", color = scheme.onSurface) },
             text = { Text("确定要删除\"${target.name ?: "壁纸"}\"吗？", color = scheme.onSurfaceVariant) },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = {
                     WallpaperStore.removeHistoryItem(target)
                     deleteTarget = null
                     Toast.makeText(context, "已删除", Toast.LENGTH_SHORT).show()
                 }) { Text("删除", color = scheme.primary) }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
+                TextButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(999.dp)), onClick = { deleteTarget = null }) { Text("取消") }
             },
         )
     }
@@ -550,7 +551,7 @@ private fun CurrentImageRow(model: File?, title: String, subtitle: String, onCle
                 Text(title, fontSize = 14.sp, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(subtitle, fontSize = 12.sp, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            IconButton(onClick = onClear) {
+            IconButton(modifier = Modifier.tvHasFocusRing(RoundedCornerShape(50)), onClick = onClear) {
                 Icon(Icons.Rounded.Close, "清除", modifier = Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
             }
         }

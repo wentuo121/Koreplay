@@ -42,13 +42,26 @@ public class App extends MultiDexApplication {
         onPreferencesReady();
         // OKGo
         OkGoHelper.init(); //台标获取
-        EpgUtil.init();
         // 初始化Web服务器
         ControlManager.init(this);
         //初始化数据库
         AppDataManager.init();
-        // Runtimes initialize only when the user invokes their capability.
-        FileUtils.cleanPlayerCache();
+        // 非首帧必需的磁盘活不在 Application.onCreate 主线程同步跑：
+        // 播放缓存清理（递归删目录）后台立即做，赶在起播前清完；
+        // EPG 映射表解析（100KB JSON）只有直播用，再延后几秒低优先级做，
+        // 不与首页快照/接口配置抢 IO。EpgUtil.getEpgInfo 首次调用会同步补初始化，
+        // 用户抢先进直播也不缺数据（init 本身 synchronized，不会重复解析）。
+        new Thread(FileUtils::cleanPlayerCache, "startup-deferred").start();
+        Thread epgThread = new Thread(() -> {
+            try {
+                Thread.sleep(3_500);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            EpgUtil.init();
+        }, "epg-deferred");
+        epgThread.setPriority(Thread.MIN_PRIORITY);
+        epgThread.start();
         onClientCreate();
     }
 
