@@ -226,13 +226,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
             showStartupFailure(it)
             return
         }
-        // Every cold launch checks the user-configured source; foreground resumes are throttled.
-        com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.init(this)
-        if (com.github.tvbox.osc.mobile.BuildConfig.DEBUG && intent?.getBooleanExtra("debug_skip_star_startup", false) == true) {
-            com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
-        }
-        pluginMarket.refresh()
-        observeLegacyHomeUpdates()
+        // Koh打包版不要插件：启动不查插件更新、不弹更新提示
         if (!com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.hasCapability("ui")) {
             if (savedInstanceState?.getBoolean("host-manager") == true) showPluginManager(savedInstanceState.getBoolean("host-market")) else showFileBrowser()
             return
@@ -255,8 +249,6 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
             .getOrNull()
         if (savedInstanceState?.getBoolean("host-manager") == true) {
             showPluginManager(savedInstanceState.getBoolean("host-market"))
-        } else if (com.github.tvbox.osc.mobile.BuildConfig.DEBUG && intent?.getBooleanExtra("debug_open_market", false) == true) {
-            showPluginManager(openMarket = true)
         } else if (uiPlugin == null) {
             showFileBrowser()
         }
@@ -349,16 +341,6 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
             KoreplayTheme(config) {
-                val starState = com.github.tvbox.osc.mobile.plugins.rememberOpenSourceStarState()
-                com.github.tvbox.osc.mobile.plugins.OpenSourceStarStartupDialog(
-                    state = starState,
-                    onStar = {
-                        com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession()
-                        com.github.tvbox.osc.mobile.plugins.openOpenSourceStarRepo(this@MainActivity)
-                    },
-                    onDismissOnce = { com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForSession() },
-                    onNeverRemind = { com.github.tvbox.osc.mobile.plugins.OpenSourceStarRepository.dismissStartupForever(this@MainActivity) },
-                )
                 Column(Modifier.fillMaxSize(), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
                 if (market.homeUpdates.isNotEmpty()) {
                     PluginUpdateNotice(
@@ -389,7 +371,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
 
     private fun openLocalFile(file: BrowserFile) {
         if (file.name.endsWith(".koreplugin", ignoreCase = true)) {
-            confirmPluginInstall(listOf(file.uri))
+            fileBrowser.report("此版本功能已内置，不支持插件安装")
             return
         }
         try {
@@ -462,7 +444,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
 
     /** Owned by the host so the market also works before a UI plugin is installed. */
     @Composable
-    internal fun PluginToolsContent() {
+    internal fun PluginToolsContent(onBackOverride: (() -> Unit)? = null) {
         val market by pluginMarket.state.collectAsStateWithLifecycle()
         val manager by pluginManager.state.collectAsStateWithLifecycle()
         val showMarket by marketVisible.collectAsStateWithLifecycle()
@@ -503,7 +485,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                     market.progress?.let { com.github.tvbox.osc.mobile.plugins.manager.PluginDownloadProgress(it.received, it.total) } else null,
             ) else combined
             PluginManagerScreen(
-                state = managerState, canReturn = true, onBack = ::closePluginManager,
+                state = managerState, canReturn = true, onBack = onBackOverride ?: ::closePluginManager,
                 onChooseFile = ::choosePluginFiles, onDownload = ::downloadPlugin,
                 onCancel = ::cancelPluginDownload, onRemove = ::removePlugin,
                 onDismissMessage = ::dismissPluginMessage, onClose = ::closePluginManagerProcess,
@@ -613,11 +595,8 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
 
     override fun onResume() {
         super.onResume()
-        if (ReleaseIntegrity.startupFailure == null) {
-            pluginMarket.refreshInstalled()
-            pluginMarket.refreshIfStale()
-            pluginManager.refresh()
-        }
+        // TV版：回前台不查插件更新，避免每次启动弹窗/抢网络
+
     }
 
     /** 配置类 spider 会先关闭详情宿主，再在首页显示弹窗。 */

@@ -1,0 +1,6 @@
+/home/hatch/workspace/koreplay-tv/Koreplay/app-mobile/.cxx/Debug/6h6j395z/armeabi-v7a/CMakeFiles/node_bridge.dir
+/home/hatch/workspace/koreplay-tv/Koreplay/app-mobile/.cxx/Debug/6h6j395z/armeabi-v7a/CMakeFiles/node_runner.dir
+/home/hatch/workspace/koreplay-tv/Koreplay/app-mobile/.cxx/Debug/6h6j395z/armeabi-v7a/CMakeFiles/node_project_bridge.dir
+/home/hatch/workspace/koreplay-tv/Koreplay/app-mobile/.cxx/Debug/6h6j395z/armeabi-v7a/CMakeFiles/mobile_guard.dir
+/home/hatch/workspace/koreplay-tv/Koreplay/app-mobile/.cxx/Debug/6h6j395z/armeabi-v7a/CMakeFiles/edit_cache.dir
+/home/hatch/workspace/koreplay-tv/Koreplay/app-mobile/.cxx/Debug/6h6j395z/armeabi-v7a/CMakeFiles/rebuild_cache.dir

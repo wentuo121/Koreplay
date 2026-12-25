@@ -76,6 +76,13 @@ class DetailViewModel : ViewModel() {
      * 界面立刻进详情页（秒进，页面自身显示加载态），数据到了再填。
      * resumeFlag/resumeIndex：从播放历史进来时定位到上次的线路和集。
      */
+    private fun seedInfo(item: VodItem, sourceName: String) = DetailInfo(
+        id = item.id, tid = "", name = item.name, pic = item.pic,
+        year = item.year, area = item.area, type = item.type,
+        remarks = item.note, actor = "", director = "", content = "",
+        sourceKey = item.sourceKey, sourceName = sourceName,
+    )
+
     fun open(
         item: VodItem,
         sourceName: String,
@@ -93,7 +100,12 @@ class DetailViewModel : ViewModel() {
         endQuickSearch()
         pendingResumePosition = 0L
         pendingResumeEpisode = -1
-        _state.value = DetailUiState(phase = LoadPhase.Loading, episodeDisplayMode = _state.value.episodeDisplayMode)
+        // 种子信息先铺：标题/海报/备注进页即显示，不等详情网络回包才有内容
+        _state.value = DetailUiState(
+            phase = LoadPhase.Loading, detailLoading = true,
+            info = seedInfo(item, sourceName),
+            episodeDisplayMode = _state.value.episodeDisplayMode,
+        )
         fetch(item.sourceKey, item.id, sourceName, item, onReady, onError, resumeFlag, resumeIndex, requestedAutoplay)
     }
 
@@ -129,7 +141,11 @@ class DetailViewModel : ViewModel() {
         endQuickSearch()
         pendingResumePosition = 0L
         pendingResumeEpisode = -1
-        _state.value = DetailUiState(phase = LoadPhase.Loading, episodeDisplayMode = _state.value.episodeDisplayMode)
+        _state.value = DetailUiState(
+            phase = LoadPhase.Loading, detailLoading = true,
+            info = seedInfo(item, sourceName),
+            episodeDisplayMode = _state.value.episodeDisplayMode,
+        )
         fetch(item.sourceKey, item.id, sourceName, item, onReady, onError)
     }
 
@@ -283,7 +299,7 @@ class DetailViewModel : ViewModel() {
     fun retry() {
         // 秒进流程下失败时 info 还是空，用最近一次请求参数重试
         val last = lastRequest
-        if (_state.value.info == null && last != null) {
+        if (_state.value.sources.isEmpty() && last != null) {
             _state.update { it.copy(phase = LoadPhase.Loading, message = "", detailLoading = true) }
             fetch(last.first, last.second, last.third)
             return
@@ -349,28 +365,32 @@ class DetailViewModel : ViewModel() {
                 if (detailNotice != null) {
                     _state.update { it.copy(message = detailNotice) }
                 }
-                val sourceEpisodeMeta = parseEpisodeVisualMetadata(video.episodeMetaJson)
-                val playSources = video.urlBean?.infoList.orEmpty()
-                    .mapIndexed { sourceIndex, urlInfo ->
-                        PlaySource(
-                            flag = urlInfo.flag.orEmpty(),
-                            linkedDetailId = urlInfo.linkedDetailId.orEmpty(),
-                            episodes = urlInfo.beanList.orEmpty().mapIndexed { episodeIndex, bean ->
-                                val visual = sourceEpisodeMeta
-                                    .getOrNull(sourceIndex)
-                                    ?.getOrNull(episodeIndex)
-                                Episode(
-                                    name = bean.name.orEmpty(),
-                                    url = bean.url.orEmpty(),
-                                    subtitle = bean.subtitle.orEmpty().ifBlank { visual?.subtitle.orEmpty() },
-                                    desc = bean.desc.orEmpty().ifBlank { visual?.desc.orEmpty() },
-                                    pic = bean.pic.orEmpty().ifBlank { visual?.pic.orEmpty() },
-                                    cover = bean.cover.orEmpty().ifBlank { visual?.cover.orEmpty() },
-                                )
-                            },
-                        )
-                    }
-                    .filter { it.episodes.isNotEmpty() }
+                // 集表映射移出主线程：多线路×上千集时主线程映射会冻住首帧与焦点
+                val playSources = withContext(Dispatchers.Default) {
+                    val sourceEpisodeMeta = parseEpisodeVisualMetadata(video.episodeMetaJson)
+                    val mapped = video.urlBean?.infoList.orEmpty()
+                        .mapIndexed { sourceIndex, urlInfo ->
+                            PlaySource(
+                                flag = urlInfo.flag.orEmpty(),
+                                linkedDetailId = urlInfo.linkedDetailId.orEmpty(),
+                                episodes = urlInfo.beanList.orEmpty().mapIndexed { episodeIndex, bean ->
+                                    val visual = sourceEpisodeMeta
+                                        .getOrNull(sourceIndex)
+                                        ?.getOrNull(episodeIndex)
+                                    Episode(
+                                        name = bean.name.orEmpty(),
+                                        url = bean.url.orEmpty(),
+                                        subtitle = bean.subtitle.orEmpty().ifBlank { visual?.subtitle.orEmpty() },
+                                        desc = bean.desc.orEmpty().ifBlank { visual?.desc.orEmpty() },
+                                        pic = bean.pic.orEmpty().ifBlank { visual?.pic.orEmpty() },
+                                        cover = bean.cover.orEmpty().ifBlank { visual?.cover.orEmpty() },
+                                    )
+                                },
+                            )
+                        }
+                        .filter { it.episodes.isNotEmpty() }
+                    mapped
+                }
 
                 // 收藏/历史记录用的完整 VodInfo，通过 setVideo 建立剧集表
                 historyFactory = {
@@ -424,15 +444,21 @@ class DetailViewModel : ViewModel() {
                         ),
                     )
                 }
-                // 有匹配时拉演员头像（播放器左下角头像条，取前 12 个）+ 沉浸背景剧照
-                _state.value.tmdb?.let {
-                    loadTmdbCast(it)
-                    loadTmdbAmbient(it)
+                // 非首屏重活延后 700ms：TMDB 头像/背景、关联详情、每集元数据、收藏检查
+                // 不与详情首帧组合和自动起播解析抢网络/CPU（进去太慢的一半在这）。
+                // 期间换片/关页由 requestId 守卫丢弃。
+                val tmdbForLater = _state.value.tmdb
+                viewModelScope.launch {
+                    kotlinx.coroutines.delay(700)
+                    if (requestId != detailRequestId) return@launch
+                    tmdbForLater?.let {
+                        loadTmdbCast(it)
+                        loadTmdbAmbient(it)
+                    }
+                    loadLinkedDisplayDetail(resumeSource)
+                    ensureEpisodeMeta()
+                    checkFavorite()
                 }
-                loadLinkedDisplayDetail(resumeSource)
-                // 每集 TMDB 元数据按线路匹配
-                ensureEpisodeMeta()
-                checkFavorite()
                 _openingItem.value = null
                 onReady?.invoke()
                 // 进页面直接放第一集（关掉「自动播放」就只选中这一集、铺封面等用户点）；

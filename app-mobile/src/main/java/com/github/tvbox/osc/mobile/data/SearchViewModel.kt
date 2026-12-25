@@ -147,7 +147,14 @@ class SearchViewModel : ViewModel() {
                 onlyDefaultSource = Hawk.get(ONLY_DEFAULT_KEY, false),
             )
         }
-        loadTrending()
+        // 启动懒加载：热榜联网拉取不在冷启动跑（与首页接口/海报抢网络），
+        // 进搜索页时 ensureTrendingLoaded() 再拉；初始 trending.loading=true，进页先转圈不闪失败页
+    }
+
+    /** 进搜索页时调用：没拉过/上次失败才拉，已有数据直接用 */
+    fun ensureTrendingLoaded() {
+        val trending = _state.value.trending
+        if (trending.groups.isEmpty() && trendingJob?.isActive != true) loadTrending()
     }
 
     // ---- 输入与建议 ----

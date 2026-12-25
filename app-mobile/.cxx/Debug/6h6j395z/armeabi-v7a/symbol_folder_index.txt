@@ -1,0 +1,1 @@
+/home/hatch/workspace/koreplay-tv/Koreplay/app-mobile/build/intermediates/cxx/Debug/6h6j395z/obj/armeabi-v7a

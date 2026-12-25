@@ -61,9 +61,14 @@ class MobileApp : App() {
         }
         // 先把 WebView provider 初始化好再挂插件资源：动态挂载 AssetManager 会让 WebView 找不到自己的资源包。
         // 顺序必须在 super.onCreate() 之前，node 运行时/本机服务初始化要读插件 assets。
-        runCatching { android.webkit.WebSettings.getDefaultUserAgent(this) }
-            .onSuccess { Log.i("WebViewBoot", "provider ready") }
-            .onFailure { Log.e("WebViewBoot", "provider init failed", it) }
+        // 流畅版 DEBUG 构建没有待挂载的插件资源包（CapabilityBootstrap.install 直接返回），
+        // WebView provider 同步初始化（盒子上数百毫秒）纯属白等，延后到首次真正用 WebView 时
+        // 系统懒加载；发行构建路径不变。
+        if (!BuildConfig.DEBUG) {
+            runCatching { android.webkit.WebSettings.getDefaultUserAgent(this) }
+                .onSuccess { Log.i("WebViewBoot", "provider ready") }
+                .onFailure { Log.e("WebViewBoot", "provider init failed", it) }
+        }
         com.github.tvbox.osc.mobile.bootstrap.CapabilityBootstrap.mountAssets(this)
         super.onCreate()
     }
@@ -73,17 +78,18 @@ class MobileApp : App() {
 
     override fun onClientCreate() {
         org.greenrobot.eventbus.EventBus.getDefault().register(this)
-        // 本地配置包（clan://）、直播 py 爬虫和 do=py 播放地址都依赖 9978 这个本机服务
-        runCatching { ControlManager.get().startServer() }
-        // 调试包打开 WebView DevTools（chrome://inspect / adb forward）
-        if (BuildConfig.DEBUG) {
-            runCatching { WebView.setWebContentsDebuggingEnabled(true) }
-        }
+        // 本地配置包（clan://）、直播 py 爬虫和 do=py 播放地址都依赖 9978 这个本机服务。
+        // socket 绑定不在 Application 主线程同步等：后台立即起，与首帧并行；
+        // Proxy 默认端口就是 9978，首页配置拉取在前、爬虫代理调用在后，不受影响。
+        Thread({ runCatching { ControlManager.get().startServer() } }, "local-server-start").start()
         // 用 Ktor 引擎：Coil 的 okhttp 集成要 4.x，core 的 OkGo 要 3.x，同包名冲突
         SingletonImageLoader.setSafe { context ->
             ImageLoader.Builder(context)
                 // 目录沿用 Coil 默认的 coil3_disk_cache，旧图不丢；上限由「存储与缓存」页设置（默认 512MB，重启生效）。
                 // MobileApp 属于本体，不能引用界面插件里的 CachePrefs，按同一个键名读。
+                .memoryCache {
+                    coil3.memory.MemoryCache.Builder().maxSizePercent(context, 0.25).build()
+                }
                 .diskCache {
                     val mb = runCatching { Hawk.get("kp_cache_image_mb", 512) }.getOrNull() ?: 512
                     coil3.disk.DiskCache.Builder()
@@ -107,15 +113,26 @@ class MobileApp : App() {
                 }
                 .build()
         }
-        com.github.tvbox.osc.mobile.bootstrap.WebDavBackupJobService.reschedule(this)
+        // 备份任务调度（反射+JobScheduler IPC）不挡首帧，延后到启动空闲期；
+        // WebView DevTools 开关同样延后，避免它在首启把 WebView provider 拉起来
+        mainHandler.postDelayed({
+            if (BuildConfig.DEBUG) {
+                runCatching { WebView.setWebContentsDebuggingEnabled(true) }
+            }
+            com.github.tvbox.osc.mobile.bootstrap.WebDavBackupJobService.reschedule(this)
+        }, 3_000)
     }
 
     override fun onPreferencesReady() {
         // 清掉旧版「豆瓣剧评服务地址」配置：剧评已改为本机直连豆瓣
         com.github.tvbox.osc.mobile.extension.purgeLegacyExtensionPreferences()
-        // 点播/直播默认 SurfaceView 渲染，可在「设置 → 播放设置」改成 TextureView
-        // （短剧自己指定 TextureView，不受影响）
-        if (!Hawk.contains(HawkConfig.PLAY_RENDER)) Hawk.put(HawkConfig.PLAY_RENDER, 1)
+        // 点播/直播默认 SurfaceView 渲染（与液态版一致，盒子上真机有画面）。
+        // 流畅版首版曾为亮度增益一次性迁移到 TextureView，真机结果是有声音没画面，
+        // 故再一次性迁回 SurfaceView；之后用户在播放设置里改的听用户的。
+        if (!Hawk.contains("kp_fluent_render_surface_v2")) {
+            Hawk.put(HawkConfig.PLAY_RENDER, 1)
+            Hawk.put("kp_fluent_render_surface_v2", true)
+        }
         // Overlap Node preparation with the rest of Application initialization.
         // 插件加载失败只当作没有这个能力，不能连累整个启动流程。
         runCatching {

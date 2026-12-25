@@ -34,6 +34,8 @@ data class VodItem(
     val action: String? = null,
     /** 条目自带的展示风格（node 源会逐条给） */
     val style: VodStyle? = null,
+    /** 横版剧照（vod_pic_slide / vod_pic_screenshot / backdrop），大横幅优先用它，没有才退竖海报 */
+    val backdrop: String = "",
 ) {
     val isFolder: Boolean get() = tag == "folder"
     val isCategoryEntry: Boolean get() = tag == "folder" || tag == "cover"

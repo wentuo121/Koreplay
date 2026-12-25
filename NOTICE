@@ -1,3 +1,15 @@
+FeiPlay TV
+Copyright (C) 2026 wentuo121
+
+FeiPlay 是 Koreplay 的二次开发（Android TV 版），包名 com.feiplay.tv，
+以 GNU Affero General Public License v3.0 授权，全文见 LICENSE。
+分发本软件或其修改版时，须保留本声明与上游版权、标注修改、
+提供完整对应源码并以相同协议授权。
+
+上游项目：Koreplay https://github.com/ingriddaleusag-dotcom/Koreplay
+以下为上游版权与第三方来源声明原文保留：
+
+---
 Koreplay
 Copyright (C) 2026 劈卡
 

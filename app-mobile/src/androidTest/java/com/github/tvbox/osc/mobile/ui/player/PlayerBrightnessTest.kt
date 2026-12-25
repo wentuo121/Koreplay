@@ -117,7 +117,7 @@ class PlayerBrightnessTest {
                     if (playing.value) {
                         BackHandler { playing.value = false }
                         LivePlayerView(player, LiveUiState(), fullscreen = true, pip = false, actions = actions,
-                            onOpenCast = {}, modifier = Modifier.fillMaxSize().testTag("livePlayer"))
+                            modifier = Modifier.fillMaxSize().testTag("livePlayer"))
                     } else Text("首页")
                 } }
             }

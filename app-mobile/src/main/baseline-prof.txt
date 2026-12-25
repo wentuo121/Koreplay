@@ -1,0 +1,66 @@
+# Feiplay TV 流畅版 Baseline Profile（手写，非 Macrobenchmark 生成）
+#
+# 覆盖范围：冷启动 -> 首页首帧 -> 首页焦点/滚动热路径。只写本工程自己的类；
+# Compose/activity/lifecycle/coil/recyclerview 等库自带的 profile 由 AGP 自动合并，
+# 不在这里重复。
+#
+# 语法：HSPL = Hot+Startup+Post-startup，HPL = Hot+Post-startup（末尾 L 是类描述符起始）；类名后 ** 匹配该类及内部/合成类，
+# ->**(**)** 匹配全部方法。用通配而不是逐条方法签名，是为了不猜 Compose 编译后
+# 的合成参数签名；代价是同类里冷门方法也被预编译，范围已按类收窄、不整包通配。
+#
+# 本文件有两份、内容必须一致：
+#   src/main/baseline-prof.txt                  （AGP 7.4 起的固定路径）
+#   src/main/baselineProfiles/baseline-prof.txt （AGP 8+/9 的 baselineProfiles 源码集目录）
+# AGP 9.3 实际吃哪份未经编译验证，两份都放；若两份都被合并，重复规则由 profgen 去重。
+# 改规则时两份一起改。真机生成版（generateBaselineProfile）产出后应替换本手写版。
+
+# ---- 冷启动：Application / Activity / 内置 UI 挂载 ----
+HSPLcom/github/tvbox/osc/mobile/MobileApp**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/MainActivity**->**(**)**
+HSPLcom/github/tvbox/osc/base/App**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/bootstrap/CapabilityBootstrap**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/plugins/BuiltinMobileUiPlugin**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/StableImageKeys**->**(**)**
+
+# ---- 冷启动：根组合 / 主题 / 顶栏导航 ----
+HSPLcom/github/tvbox/osc/mobile/ui/KoreplayAppKt**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/ui/MobileRootKt**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/ui/theme/ThemeKt**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/ui/theme/ThemeState**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/ui/theme/TvFrostedUiKt**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/ui/theme/SystemBarIconsKt**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/ui/navigation/CustomNavigationKt**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/ui/adaptive/WindowLayoutKt**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/ui/wallpaper/WallpaperBackgroundKt**->**(**)**
+
+# ---- 冷启动：首页数据（接口/分类/快照恢复） ----
+HSPLcom/github/tvbox/osc/mobile/data/HomeViewModel**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/data/ApiConfigViewModel**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/data/HomeSnapshotStore**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/data/HomeUiState**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/data/VodItem**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/data/CategoryItem**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/data/HomeSection**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/data/SiteItem**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/data/FilterGroup**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/data/LoadPhase**->**(**)**
+
+# ---- 首页首帧：首页组合 / 分类栏 / 顶栏 / 卡片 ----
+HSPLcom/github/tvbox/osc/mobile/ui/home/HomeScreenKt**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/ui/home/CategoryBarKt**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/ui/home/HomeTopBarKt**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/ui/home/FilterBarKt**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/ui/home/VodCardsKt**->**(**)**
+HSPLcom/github/tvbox/osc/mobile/ui/component/CommonKt**->**(**)**
+
+# ---- 首页焦点/滚动：原生海报墙（RecyclerView） ----
+HPLcom/github/tvbox/osc/mobile/ui/home/FluentPosterGridKt**->**(**)**
+HPLcom/github/tvbox/osc/mobile/ui/home/FluentAdapter**->**(**)**
+HPLcom/github/tvbox/osc/mobile/ui/home/FluentGridLayoutManager**->**(**)**
+HPLcom/github/tvbox/osc/mobile/ui/home/FluentGridFocusHandle**->**(**)**
+
+# ---- 首页焦点/滚动：焦点高亮/记忆/恢复、分类焦点 ----
+HPLcom/github/tvbox/osc/mobile/ui/component/TvFocusKt**->**(**)**
+HPLcom/github/tvbox/osc/mobile/ui/component/TvFocusMemory**->**(**)**
+HPLcom/github/tvbox/osc/mobile/ui/home/CategoryFocusHandle**->**(**)**
+HPLcom/github/tvbox/osc/mobile/ui/home/TvFocusRestore**->**(**)**
